@@ -40,40 +40,73 @@ def customer_ids(db: str, who: str) -> np.ndarray:
     return ids
 
 
+def load_models(bundle: str, vocab: dict, max_models: int | None = None) -> list[dict]:
+    """Load and build every model in the bundle once, ready to score.
+
+    `score` loads the 25 checkpoints on every call. That is right for a one-off batch job and
+    wrong for a service: those `torch.load` calls are almost the entire cost of scoring a single
+    customer. The deployed service calls this at startup and hands the result to
+    `score(models=...)`, so the scoring loop below stays the only implementation of scoring.
+    """
+    device = torch.device("cpu")
+    with open(os.path.join(bundle, "manifest.json")) as f:
+        manifest = json.load(f)
+    paths = sorted(glob.glob(os.path.join(bundle, "model_s*_f*.pt")))
+    if max_models:
+        paths = paths[:max_models]
+    loaded = []
+    for path in paths:
+        m = torch.load(path, map_location=device, weights_only=False)
+        net = build_model(m["prep"], vocab, manifest["settings"])
+        net.load_state_dict(m["state_dict"])
+        net.eval()
+        loaded.append({"prep": m["prep"], "temperature": m["temperature"], "net": net,
+                       "name": os.path.basename(path)})
+    return loaded
+
+
 def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_models=None,
-          batch_size=8192) -> pd.DataFrame:
-    """Mean calibrated probability over the bundle's models (all 25, or the first `max_models`)."""
+          batch_size=8192, rows=None, models=None) -> pd.DataFrame:
+    """Mean calibrated probability over the bundle's models (all 25, or the first `max_models`).
+
+    `rows` and `models` let a long-running service skip the two expensive setup steps: pass the
+    static feature rows from a prebuilt feature pack instead of reading the database, and the
+    models from `load_models` instead of reloading them per call. The scoring loop is identical
+    either way, so a deployed score is the same number as a score from the command line.
+    """
     with open(os.path.join(bundle, "manifest.json")) as f:
         manifest = json.load(f)
     t0 = time.time()
-    tables = tables if tables is not None else load_tables(db)
-    store = store if store is not None else EventStore.from_tables(tables)
+    if rows is None:
+        tables = tables if tables is not None else load_tables(db)
+        store = store if store is not None else EventStore.from_tables(tables)
+    assert store is not None, "pass store= when passing rows="
     for c in SEQ_CATEGORICAL:                     # embedding sizes depend on these lists: they must match
         assert list(map(str, store.vocab[c])) == manifest["event_vocab"][c], f"event vocabulary changed: {c}"
-    rows = build(tables, SNAPSHOT, ids)
-    extra = manifest["settings"].get("extra", "")                 # e4t_v1 has none; e7 adds crm,geo
-    if extra:
-        rows = add_extra(rows, load_extra(db), extra)
+    if rows is None:
+        rows = build(tables, SNAPSHOT, ids)
+        extra = manifest["settings"].get("extra", "")             # e4t_v1 has none; e7 adds crm,geo
+        if extra:
+            rows = add_extra(rows, load_extra(db), extra)
+    else:                                         # prebuilt pack: take the rows asked for, in order
+        indexed = rows.set_index("customer_id")
+        absent = [c for c in ids if c not in indexed.index]
+        assert not absent, f"{len(absent)} customers are not in the feature pack"
+        rows = indexed.loc[list(ids)].reset_index()
     missing = set(ids) - set(rows.customer_id)
     assert not missing, f"{len(missing)} customers have no profile at the snapshot"
     rows["target"] = 0                            # placeholder: SnapshotRows expects the column
 
-    device = torch.device("cpu")
-    paths = sorted(glob.glob(os.path.join(bundle, "model_s*_f*.pt")))
-    if max_models:
-        paths = paths[:max_models]
+    if models is None:
+        models = load_models(bundle, store.vocab, max_models)
     # The event windows do not depend on the model, so they are cut once and reused by every
     # model; only the static features differ (each fold has its own fitted preprocessor).
-    first = torch.load(paths[0], map_location=device, weights_only=False)
-    seq = SnapshotRows(rows, first["prep"], store, manifest["settings"]["n_events"]).collate(np.arange(len(rows)))
+    seq = SnapshotRows(rows, models[0]["prep"], store,
+                       manifest["settings"]["n_events"]).collate(np.arange(len(rows)))
     t_data = time.time() - t0
     probs = []
     t1 = time.time()
-    for path in paths:
-        m = torch.load(path, map_location=device, weights_only=False)
-        model = build_model(m["prep"], store.vocab, manifest["settings"])
-        model.load_state_dict(m["state_dict"])
-        model.eval()
+    for m in models:
         num, cat = m["prep"].transform(rows)
         logits = []
         with torch.no_grad():
@@ -81,7 +114,7 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
                 sl = slice(i, i + batch_size)
                 b = {"static_num": torch.from_numpy(num[sl]), "static_cat": torch.from_numpy(cat[sl]),
                      **{k: seq[k][sl] for k in ("seq_num", "seq_cat", "seq_time", "seq_len")}}
-                logits.append(model(b).numpy())
+                logits.append(m["net"](b).numpy())
         logits = np.concatenate(logits)
         probs.append(1 / (1 + np.exp(-logits / m["temperature"])))
     t_models = time.time() - t1

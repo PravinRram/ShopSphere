@@ -1,0 +1,12 @@
+# Pinned to the exact versions the parity check in deploy/test_service.py passed under.
+# This is stricter than models/egus/requirements.txt on purpose: each fold's preprocessor is a
+# pickled scikit-learn QuantileTransformer, and unpickling those across versions is the one thing
+# here that can change a score without raising an error.
+torch==2.15.0
+numpy==2.5.3
+pandas==3.0.5
+scikit-learn==1.9.1
+pyarrow==26.0.1
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+pydantic==2.13.5
