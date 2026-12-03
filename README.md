@@ -23,11 +23,11 @@ Each member's commits: GitHub → Insights → Contributors, or `git log --autho
 
 | Member | Model (start here) | Data cleaning part | AI Use Log |
 |---|---|---|---|
-| Egus | [`models/egus/README.md`](models/egus/README.md): GRU + MLP, team base model | [`data_prep/personA_browsing.ipynb`](data_prep/personA_browsing.ipynb) (browsing tables) | [`docs/ai_use_logs/egus.md`](docs/ai_use_logs/egus.md) |
+| Egus | [`models/egus/README.md`](models/egus/README.md): GRU + MLP, team base model | [`data_prep/egus/personA_browsing.ipynb`](data_prep/egus/personA_browsing.ipynb) (browsing tables) | [`docs/ai_use_logs/egus.md`](docs/ai_use_logs/egus.md) |
 | Xin Ying | [`models/xinying/README.md`](models/xinying/README.md): TabularNN | *to add* | [`docs/ai_use_logs/xinying.md`](docs/ai_use_logs/xinying.md) |
 | Mahdiya | [`models/mahdiya/`](models/mahdiya/): TabNet | *to add* | *to add* |
 | Pravin | [`models/pravin/`](models/pravin/) | *to add* | *to add* |
-| Team | [`models/baseline_lgbm/`](models/baseline_lgbm/): baseline `02` | [`data_prep/01_data_cleaning_pipeline.ipynb`](data_prep/01_data_cleaning_pipeline.ipynb) | – |
+| Team | [`models/baseline_lgbm/`](models/baseline_lgbm/): baseline `02` | [`data_prep/master_cleaning_script/01_data_cleaning_pipeline.ipynb`](data_prep/master_cleaning_script/01_data_cleaning_pipeline.ipynb) | – |
 
 ## Folder layout
 
