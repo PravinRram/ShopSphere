@@ -53,7 +53,7 @@ time, so there is one source of truth:
 
 | Build arg | What |
 |---|---|
-| `REPO_SHA` | **Required.** The commit whose `models/egus/src/shopsphere_dl` the image runs |
+| `REPO_SHA` | **Required.** The commit whose `models/egus/src/shopsphere_dl` the image runs. Short or full SHA both work; the build stops with a clear message if the commit predates the deploy change |
 | `BUNDLE_URL` | `e7_v1.zip` — the 25 checkpoints |
 | `PACK_URL` | `feature_pack.zip` |
 | `SCORES_URL` | `scores_e7_v1.csv` |

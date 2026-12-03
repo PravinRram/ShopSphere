@@ -25,11 +25,20 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
 
 # The scoring package, taken from one pinned commit rather than copied in, so the image states
 # exactly which version of the model code it is running.
-RUN test -n "$REPO_SHA" || (echo "REPO_SHA build arg is required" && exit 1) \
- && curl -fsSL "https://github.com/PravinRram/ShopSphere/archive/${REPO_SHA}.tar.gz" -o /tmp/repo.tgz \
- && tar -xzf /tmp/repo.tgz -C /tmp \
- && cp -r "/tmp/ShopSphere-${REPO_SHA}/models/egus/src/shopsphere_dl" /app/shopsphere_dl \
- && rm -rf /tmp/repo.tgz "/tmp/ShopSphere-${REPO_SHA}"
+#
+# --strip-components=1 because GitHub names the tarball's top folder after the FULL 40-character
+# SHA even when given a short one, so a path built from $REPO_SHA would break on a short SHA.
+RUN test -n "$REPO_SHA" || (echo "REPO_SHA build arg is required" && exit 1)
+RUN curl -fsSL "https://github.com/PravinRram/ShopSphere/archive/${REPO_SHA}.tar.gz" -o /tmp/repo.tgz \
+ && mkdir -p /tmp/repo \
+ && tar -xzf /tmp/repo.tgz -C /tmp/repo --strip-components=1 \
+ && cp -r /tmp/repo/models/egus/src/shopsphere_dl /app/shopsphere_dl \
+ && rm -rf /tmp/repo.tgz /tmp/repo
+# Fail the BUILD, with a reason, if REPO_SHA predates the deploy change -- otherwise the image
+# builds fine and then dies at startup with an AttributeError that says nothing useful.
+RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl.predict import load_models" \
+ || (echo "REPO_SHA=$REPO_SHA predates the deploy change (no predict.load_models)." \
+          "Use a commit from after the deploy PR merged." && exit 1)
 
 # Weights, feature pack and precomputed scores. Never committed: they are published on the
 # GitHub Release and pulled here, so there is one source of truth for them.
