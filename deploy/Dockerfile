@@ -1,0 +1,55 @@
+# ShopSphere purchase-scoring service — deployed to Hugging Face Spaces (Docker SDK).
+#
+# The image contains the real model: 25 PyTorch checkpoints and the frozen feature pack, with
+# inference running per request. It does not contain the database, which stays local (258 MB of
+# raw data, and the repo rule forbids committing it).
+#
+# Build inputs are all pinned. REPO_SHA fixes the version of the scoring package, so the service
+# cannot silently drift from the code that produced the reported numbers.
+FROM python:3.13-slim
+
+ARG REPO_SHA
+ARG BUNDLE_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e7-v1/e7_v1.zip
+ARG PACK_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e7-v1/feature_pack.zip
+ARG SCORES_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e7-v1/scores_e7_v1.csv
+
+WORKDIR /app
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl unzip ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+      --extra-index-url https://pypi.org/simple -r requirements.txt
+
+# The scoring package, taken from one pinned commit rather than copied in, so the image states
+# exactly which version of the model code it is running.
+RUN test -n "$REPO_SHA" || (echo "REPO_SHA build arg is required" && exit 1) \
+ && curl -fsSL "https://github.com/PravinRram/ShopSphere/archive/${REPO_SHA}.tar.gz" -o /tmp/repo.tgz \
+ && tar -xzf /tmp/repo.tgz -C /tmp \
+ && cp -r "/tmp/ShopSphere-${REPO_SHA}/models/egus/src/shopsphere_dl" /app/shopsphere_dl \
+ && rm -rf /tmp/repo.tgz "/tmp/ShopSphere-${REPO_SHA}"
+
+# Weights, feature pack and precomputed scores. Never committed: they are published on the
+# GitHub Release and pulled here, so there is one source of truth for them.
+RUN mkdir -p /app/artifacts \
+ && curl -fsSL "$BUNDLE_URL"  -o /tmp/bundle.zip && unzip -q /tmp/bundle.zip -d /app/artifacts \
+ && curl -fsSL "$PACK_URL"    -o /tmp/pack.zip   && unzip -q /tmp/pack.zip   -d /app/artifacts \
+ && curl -fsSL "$SCORES_URL"  -o /app/artifacts/scores.csv \
+ && rm -f /tmp/bundle.zip /tmp/pack.zip \
+ && ls -la /app/artifacts
+
+COPY app/ /app/app/
+
+ENV PYTHONPATH=/app \
+    BUNDLE_DIR=/app/artifacts/e7_v1 \
+    PACK_DIR=/app/artifacts/feature_pack \
+    SCORES_CSV=/app/artifacts/scores.csv \
+    MODEL_VERSION=e7_v1
+
+EXPOSE 7860
+# Startup re-hashes every feature-pack file against its manifest and asserts the event vocabulary
+# still matches the bundle, so a mismatched artifact fails loudly here rather than quietly
+# serving wrong numbers.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
