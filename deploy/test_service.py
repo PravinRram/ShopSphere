@@ -176,3 +176,12 @@ def test_reasons_is_explicitly_not_implemented(client):
     r = client.get("/reasons/0")
     assert r.status_code == 501
     assert "Week 12" in r.json()["detail"]
+
+
+@needs_artifacts
+@needs_scores
+def test_root_sends_visitors_to_the_api_page_not_a_404(client):
+    """The Space page embeds "/". A 404 there makes a working deployment look broken."""
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
+    assert client.get("/docs").status_code == 200
