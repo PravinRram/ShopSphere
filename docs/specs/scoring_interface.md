@@ -17,7 +17,7 @@ Store it next to anything you keep, and treat a change in it as "my cached numbe
 | | Use | Always available? |
 |---|---|---|
 | **File** — `outputs/scores_<model_version>.csv` | Default. Batch work, notebooks, anything offline | Yes, it is in the repo |
-| **HTTP** — the deployed service | Live demo, single lookups, the dashboard | Only while the Space is up |
+| **HTTP** — the deployed service | Live demo, single lookups, the dashboard | While the Azure service is up. It scales to zero when idle, so the first call after a few quiet minutes is slower |
 
 Build against the **file** first. The HTTP service is for the demo and for anything interactive;
 it must never be the only path, or a dead network at PR2 kills the whole app.
@@ -42,7 +42,8 @@ with the fairness allocation already applied, for anyone who does not want to re
 
 ## 2. HTTP endpoints
 
-Base URL is published in the top-level README once the service is live.
+Base URL: `https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontainerapps.io`
+(interactive docs at `/docs`). Hosting details: [`deploy/README.md`](../../deploy/README.md).
 
 ### `GET /health`
 ```json
@@ -67,8 +68,9 @@ Expect a low score, not a 404.
               {"customer_id": 1, "score": 0.000005, "rank": 77477} ],
   "not_found": [] }
 ```
-Batch size is capped at 5,000; over that returns 413. Unknown ids come back in `not_found` rather than failing
-the whole request.
+Batch size is capped at 1,000; over that returns 413. The cap is what keeps the 2 GiB container
+safe (peak memory 1,424 MB at 1,000 ids, 2,472 MB at 5,000). Split bigger jobs, or read the file.
+Unknown ids come back in `not_found` rather than failing the whole request.
 
 ### `GET /contact-list`
 
@@ -189,4 +191,5 @@ endpoint paths, and the meaning of `score`.
 3. Should `/contact-list` apply compliance filters, or return the ranked list and leave filtering
    to the Compliance agent? Proposed: **leave it out** — this service's job is scores, and mixing
    consent rules into it makes both harder to test.
-4. Batch cap on `/scores`. Proposed 5,000.
+4. ~~Batch cap on `/scores`.~~ Settled at **1,000** (5 Dec), set by the memory of the Azure
+   container. See §2.
