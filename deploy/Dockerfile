@@ -1,4 +1,4 @@
-# ShopSphere purchase-scoring service — deployed to Hugging Face Spaces (Docker SDK).
+# ShopSphere purchase-scoring service — deployed to Azure Container Apps, image on Docker Hub.
 #
 # The image contains the real model: 25 PyTorch checkpoints and the frozen feature pack, with
 # inference running per request. It does not contain the database, which stays local (258 MB of
@@ -51,11 +51,15 @@ RUN mkdir -p /app/artifacts \
 
 COPY app/ /app/app/
 
+# MAX_BATCH caps POST /scores. Measured peak memory is 1,424 MB at 1,000 ids and 2,472 MB at
+# 5,000, so 1,000 is what keeps the 2 GiB Azure container safe. The code default stays 5,000;
+# this makes the image safe even if the platform setting is forgotten.
 ENV PYTHONPATH=/app \
     BUNDLE_DIR=/app/artifacts/e7_v1 \
     PACK_DIR=/app/artifacts/feature_pack \
     SCORES_CSV=/app/artifacts/scores.csv \
-    MODEL_VERSION=e7_v1
+    MODEL_VERSION=e7_v1 \
+    MAX_BATCH=1000
 
 EXPOSE 7860
 # Startup re-hashes every feature-pack file against its manifest and asserts the event vocabulary
