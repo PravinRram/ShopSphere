@@ -3,6 +3,7 @@
     python -m shopsphere_dl.tune --trials 30 --hours 3.5          # Kaggle GPU (E4T, 13 Nov)
     python -m shopsphere_dl.tune --extra crm,geo --tag E7T --start best_params.json --space wide
         # E7T: re-tune for E7's features; trial 0 = E7's current (E4T) settings; files *_E7T.*
+    Add --duration-fix to tune on E8's corrected session durations (audit A4, cutoff_rules.py).
 
 What it searches (training plan, section 5, plus the epoch cap from experiment_results.md
 finding 21):
@@ -82,6 +83,8 @@ def main():
     p.add_argument("--num-workers", type=int, default=2)
     p.add_argument("--sample", type=int, default=None, help="N random customers (rehearsal only)")
     p.add_argument("--extra", default="", help="extra static feature groups, e.g. crm,geo (features_extra.py)")
+    p.add_argument("--duration-fix", action="store_true",
+                   help="audit A4: blank and flag the 1,484 capped session durations (E8 onwards)")
     p.add_argument("--tag", default=None, help="names the study and output files, e.g. E7T -> best_params_E7T.json")
     p.add_argument("--start", default=None, help="best_params.json whose settings become trial 0")
     p.add_argument("--space", default="e4", choices=sorted(SPACES))
@@ -102,7 +105,8 @@ def main():
     if a.sample:
         from .snapshots import load_train_labels
         ids = load_train_labels(db).sample(a.sample, random_state=0).customer_id
-    data = Data(db, os.environ.get("SHOPSPHERE_FOLDS", "folds.csv"), customer_ids=ids, extra=extra)
+    data = Data(db, os.environ.get("SHOPSPHERE_FOLDS", "folds.csv"), customer_ids=ids, extra=extra,
+                duration_fix=a.duration_fix)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     _, va = split(data.rows, data.folds, a.fold)
     k_small = [max(1, round(k * int(va.sum()) / 64000)) for k in (1000, 2500)]    # 200 and 500 on a full fold
@@ -126,7 +130,7 @@ def main():
     def objective(trial: optuna.Trial) -> float:
         params = suggest(trial, a.space)
         cfg = TrainConfig(run=f"tune{trial.number}", seed=a.seed, folds=[a.fold], num_workers=a.num_workers,
-                          extra=extra, **PRESETS[a.run], **params)
+                          extra=extra, duration_fix=a.duration_fix, **PRESETS[a.run], **params)
         print(f"\ntrial {trial.number}: {params}", flush=True)
 
         def report(epoch, pr):
@@ -158,7 +162,8 @@ def main():
     start = study.trials[0]
     result = {"params": best.params, "valid_pr_auc_fold": best.value, "trial": best.number,
               "starting_settings_pr_auc_fold": start.value if start.state == TrialState.COMPLETE else None,
-              "fold": a.fold, "seed": a.seed, "run": a.run, "extra": extra, "tag": a.tag, "space": a.space,
+              "fold": a.fold, "seed": a.seed, "run": a.run, "extra": extra, "duration_fix": a.duration_fix,
+              "tag": a.tag, "space": a.space,
               "trials": {s.name: int((df.state == s.name).sum()) for s in (TrialState.COMPLETE, TrialState.PRUNED, TrialState.FAIL)}}
     with open(os.path.join(out, f"best_params{suffix}.json"), "w") as f:
         json.dump(result, f, indent=1)

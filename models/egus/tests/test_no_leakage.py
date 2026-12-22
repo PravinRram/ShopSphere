@@ -43,6 +43,7 @@ def _scramble_future(t: Tables, c: pd.Timestamp, seed: int = 0) -> Tables:
     fut = s.session_timestamp > c
     s.loc[fut, "cart_additions"] = rng.integers(0, 50, fut.sum())
     s.loc[fut, "session_duration_capped"] = rng.uniform(0, 9999, fut.sum())
+    s.loc[fut, "session_duration_clean"] = rng.uniform(0, 9999, fut.sum())     # audit A4 column (duration_fix)
 
     x = t.transactions.copy()
     fut_tx = x.transaction_timestamp > c
@@ -68,9 +69,11 @@ def _scramble_future(t: Tables, c: pd.Timestamp, seed: int = 0) -> Tables:
 
 
 # 1. Truncate-and-compare: features from the full tables equal features from tables cut at c.
+#    Run with and without the A4 duration fix, since the fix reads a different duration column.
+@pytest.mark.parametrize("fix", [False, True], ids=["capped", "a4_fix"])
 @pytest.mark.parametrize("c", TEST_CUTOFFS)
-def test_truncate_and_compare(tables, labels, c):
-    full = build(tables, c, labels.customer_id)
+def test_truncate_and_compare(tables, labels, c, fix):
+    full = build(tables, c, labels.customer_id, duration_fix=fix)
     cut = Tables(
         tables.customers[tables.customers.signup_date <= c],
         tables.sessions[tables.sessions.session_timestamp <= c],
@@ -79,14 +82,15 @@ def test_truncate_and_compare(tables, labels, c):
         tables.tickets[tables.tickets.created_date <= c],
         tables.contacts[tables.contacts.contact_date <= c],
     )
-    _assert_frames_equal(full, build(cut, c, labels.customer_id))
+    _assert_frames_equal(full, build(cut, c, labels.customer_id, duration_fix=fix))
 
 
 # 1b. Stronger version: scrambling every value not known at c changes no feature.
+@pytest.mark.parametrize("fix", [False, True], ids=["capped", "a4_fix"])
 @pytest.mark.parametrize("c", TEST_CUTOFFS)
-def test_future_scramble(tables, labels, c):
-    _assert_frames_equal(build(tables, c, labels.customer_id),
-                         build(_scramble_future(tables, c), c, labels.customer_id))
+def test_future_scramble(tables, labels, c, fix):
+    _assert_frames_equal(build(tables, c, labels.customer_id, duration_fix=fix),
+                         build(_scramble_future(tables, c), c, labels.customer_id, duration_fix=fix))
 
 
 # 2. No date after the cutoff anywhere in the as-of tables.

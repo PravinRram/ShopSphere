@@ -7,6 +7,12 @@ dates (see claude/pretraining_checks.md, section 7).
 
 39 features + snapshot_month. The same function builds the real snapshot and every extra
 snapshot, so they cannot drift apart.
+
+`duration_fix=True` (audit A4, E8 onwards; see cutoff_rules) changes one feature:
+avg_session_duration_s averages the customer's sessions without the 1,484 capped ones,
+instead of counting each as 4 hours. A customer whose every session was capped gets a
+blank, which the preprocessor fills and flags like any other missing value. Every other
+feature is the same with or without it.
 """
 from __future__ import annotations
 
@@ -43,7 +49,7 @@ FEATURES = [
 assert len(FEATURES) == 39
 
 
-def build(tables: Tables, cutoff, customer_ids=None) -> pd.DataFrame:
+def build(tables: Tables, cutoff, customer_ids=None, duration_fix: bool = False) -> pd.DataFrame:
     """One row per customer signed up by `cutoff`: customer_id, cutoff, snapshot_month, FEATURES."""
     c = pd.Timestamp(cutoff)
     t = as_of(tables, c)                                       # the only data feature code sees
@@ -77,13 +83,14 @@ def build(tables: Tables, cutoff, customer_ids=None) -> pd.DataFrame:
     s = t.sessions
     gs = s.groupby("customer_id")
     real_pages = s.pages_viewed.where(s.pages_viewed_is_missing == 0)
+    duration = s.session_duration_clean if duration_fix else s.session_duration_capped
     sessions = pd.DataFrame({
         "total_sessions": gs.size(),
         "total_pages_viewed": real_pages.groupby(s.customer_id).sum(),
         "sessions_pages_missing": gs.pages_viewed_is_missing.sum(),
         "total_cart_additions": gs.cart_additions.sum(),
         "total_bounced_sessions": gs.bounce_flag.sum(),
-        "avg_session_duration_s": gs.session_duration_capped.mean(),
+        "avg_session_duration_s": duration.groupby(s.customer_id).mean(),     # skips blanks
         "sessions_last_30d": s[s.session_timestamp >= d30].groupby("customer_id").size(),
         "sessions_last_90d": s[s.session_timestamp >= d90].groupby("customer_id").size(),
         "days_since_last_session": (c - gs.session_timestamp.max()).dt.days.astype(float),

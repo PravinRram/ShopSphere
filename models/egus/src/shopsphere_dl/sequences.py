@@ -7,6 +7,12 @@ compute the time features relative to that row's cutoff.
 
 Event order: by date, then sessions before orders on the same day (browse, then buy), then
 by ID. Dates are whole days, so this tie-break is fixed and documented, not random.
+
+Session duration (audit A4, see cutoff_rules): by default `log_duration` is read from the
+database's capped column, as E4-E7 were trained. With `duration_fix=True` (E8 onwards) the
+1,484 capped sessions are blank instead (0 after filling, like a missing page count) and a
+tenth number, `duration_missing`, flags them. It goes last, so the other columns keep their
+positions.
 """
 from __future__ import annotations
 
@@ -22,8 +28,14 @@ EPOCH = pd.Timestamp("2022-01-01")
 
 NUMERIC = ["log_duration", "pages_viewed", "pages_missing", "cart_additions", "bounce",
            "log_order_value", "items_count", "discount_applied", "high_value"]
+NUMERIC_A4 = NUMERIC + ["duration_missing"]     # duration_fix=True (E8 onwards)
 CATEGORICAL = ["event_type", "traffic_source", "device_type", "from_campaign", "payment_method", "shipping_speed"]
 TIME = ["log_days_before_cutoff", "log_gap_days"]
+
+
+def numeric_columns(duration_fix: bool = False) -> list[str]:
+    """The per-event numbers for a run: 9 before the A4 fix (E4-E7), 10 with it (E8 onwards)."""
+    return NUMERIC_A4 if duration_fix else NUMERIC
 
 
 def _codes(s: pd.Series) -> tuple[np.ndarray, list]:
@@ -38,17 +50,19 @@ class EventStore:
     customer_ids: np.ndarray         # sorted customer IDs with at least one event
     offsets: np.ndarray              # events of customer_ids[i] are rows offsets[i]:offsets[i+1]
     day: np.ndarray                  # event date as days since 2022-01-01
-    numeric: np.ndarray              # [n_events, len(NUMERIC)] float32
+    numeric: np.ndarray              # [n_events, len(numeric_columns(duration_fix))] float32
     categorical: np.ndarray          # [n_events, len(CATEGORICAL)] int64
     vocab: dict                      # category lists, for embedding sizes
 
     @classmethod
-    def from_tables(cls, t: Tables) -> "EventStore":
+    def from_tables(cls, t: Tables, duration_fix: bool = False) -> "EventStore":
         s, x = t.sessions, t.transactions
+        duration = s.session_duration_clean if duration_fix else s.session_duration_capped
         sess = pd.DataFrame({
             "customer_id": s.customer_id.values, "date": s.session_timestamp.values,
             "type_order": 0, "event_id": s.session_id.values, "event_type": "session",
-            "log_duration": np.log1p(s.session_duration_capped.values),
+            "log_duration": np.log1p(duration.values),                  # blank stays blank, filled with 0 below
+            "duration_missing": s.duration_is_missing.values,
             "pages_viewed": s.pages_viewed.where(s.pages_viewed_is_missing == 0).fillna(0).values,
             "pages_missing": s.pages_viewed_is_missing.values,
             "cart_additions": s.cart_additions.values, "bounce": s.bounce_flag.values,
@@ -70,7 +84,7 @@ class EventStore:
         cat = np.zeros((len(ev), len(CATEGORICAL)), dtype=np.int64)
         for j, col in enumerate(CATEGORICAL):
             cat[:, j], vocab[col] = _codes(ev[col])
-        num = ev[NUMERIC].fillna(0).to_numpy(np.float32)
+        num = ev[numeric_columns(duration_fix)].fillna(0).to_numpy(np.float32)
         cust, start = np.unique(ev.customer_id.values, return_index=True)
         offsets = np.append(start, len(ev))
         day = ((ev.date - EPOCH).dt.days).to_numpy(np.int32)
@@ -79,7 +93,7 @@ class EventStore:
     def window(self, customer_ids, cutoffs, n: int):
         """Last n events on or before each row's cutoff, left-padded.
 
-        Returns numeric [B, n, len(NUMERIC)], categorical [B, n, len(CATEGORICAL)],
+        Returns numeric [B, n, the store's numeric width], categorical [B, n, len(CATEGORICAL)],
         time [B, n, 2], mask [B, n] (True = real event) and length [B].
         A customer with no events before the cutoff gets length 0 (the model adds a
         'no history' token).

@@ -4,6 +4,7 @@
         --ckpt-dir <dir with ckpt_E4T_seed*_fold*.pt> --oof-dir <dir with oof_E4T_seed*.csv> \
         --out models/e4t_v1
     python -m shopsphere_dl.export --run E7 --base E4 --params best_params.json --extra crm,geo ... --out models/e7_v1
+    python -m shopsphere_dl.export --run E8 --base E4 --params best_params.json --extra crm,geo --duration-fix ... --out models/e8_v1
 
 The training checkpoints are for resuming training: they hold the optimiser and scheduler too,
 but not the two things scoring needs besides the weights. This script adds them, per model
@@ -34,13 +35,15 @@ from .dataset import SnapshotRows, StaticPreprocessor, loader
 from .features_extra import feature_lists, parse_groups
 from .folds import split
 from .model import TwoBranchNet
-from .sequences import CATEGORICAL as SEQ_CATEGORICAL, NUMERIC as SEQ_NUMERIC, TIME as SEQ_TIME
+from .sequences import CATEGORICAL as SEQ_CATEGORICAL, TIME as SEQ_TIME, numeric_columns
 from .train import PRESETS, TUNABLE, Data, TrainConfig, _predict
 
 
 def build_model(prep: StaticPreprocessor, vocab: dict, cfg: dict) -> TwoBranchNet:
+    """`cfg` is a bundle's settings. Bundles before E8 have no "duration_fix" entry: 9 event numbers."""
     seq_cards = [len(vocab[c]) + 1 for c in SEQ_CATEGORICAL]
-    return TwoBranchNet(prep.n_numeric, prep.cat_cardinalities, len(SEQ_NUMERIC), len(SEQ_TIME), seq_cards,
+    n_seq_numeric = len(numeric_columns(cfg.get("duration_fix", False)))
+    return TwoBranchNet(prep.n_numeric, prep.cat_cardinalities, n_seq_numeric, len(SEQ_TIME), seq_cards,
                         hidden=cfg["hidden"], gru_layers=cfg["gru_layers"], dropout=cfg["dropout"],
                         pooling=cfg["pooling"], use_static=cfg["use_static"], use_sequence=cfg["use_sequence"])
 
@@ -64,6 +67,7 @@ def main():
     p.add_argument("--oof-dir", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--extra", default="", help="extra feature groups the run was trained with, e.g. crm,geo")
+    p.add_argument("--duration-fix", action="store_true", help="the run was trained with --duration-fix (E8 onwards)")
     a = p.parse_args()
     extra = ",".join(parse_groups(a.extra))
 
@@ -76,9 +80,10 @@ def main():
     keep = ["hidden", "gru_layers", "dropout", "pooling", "use_static", "use_sequence", "n_events"]
     settings = {k: getattr(cfg, k) for k in keep}
     settings["extra"] = extra                                              # predict.py rebuilds the same columns
+    settings["duration_fix"] = a.duration_fix                              # ... and the same session durations
 
     data = Data(os.environ.get("SHOPSPHERE_DB", "shopsphere.db"), os.environ.get("SHOPSPHERE_FOLDS", "folds.csv"),
-                extra=extra)
+                extra=extra, duration_fix=a.duration_fix)
     os.makedirs(a.out, exist_ok=True)
     device = torch.device("cpu")
     checks = []
