@@ -11,18 +11,111 @@ The target is the PR2 Deployment/Hosting A band: *"Model is deployed remotely wi
 **Live:** https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontainerapps.io
 (`/docs` for the API page) — model `e7_v1`.
 
-## 1. Timeline
+## 1. Using the model
+
+Anyone on the team can use the model. There is nothing to sign up for: no Azure account, no key.
+The three ways below give the same model and the same numbers.
+
+### A. Call the live API
+
+What the agents and the dashboard use for the demo.
+
+```python
+import requests
+
+BASE = "https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontainerapps.io"
+
+# one customer
+requests.get(f"{BASE}/score/33281", timeout=60).json()
+# {'customer_id': 33281, 'score': 0.995062, 'rank': 1, 'model_version': 'e7_v1'}
+
+# up to 1,000 customers at once
+requests.post(f"{BASE}/scores", json={"customer_ids": [33281, 16, 1]}, timeout=120).json()
+
+# a contact list of 6,709 customers, balanced by age
+requests.get(f"{BASE}/contact-list", params={"k": 6709, "fair": "age"}, timeout=120).json()
+```
+
+To try it without code, open `/docs` in a browser and use **Try it out** on any endpoint.
+
+### B. Read the scores file
+
+`outputs/scores_e7_v1.csv` holds all 80,000 scores, with columns `customer_id`, `score` and `rank`:
+the same numbers the API serves. The spec has the agents read this file by default, so their work
+never depends on the service being up. For tables and bulk work it is also faster.
+
+```python
+import pandas as pd
+scores = pd.read_csv("outputs/scores_e7_v1.csv")
+```
+
+### C. Run the model on your own machine
+
+The same container that runs on Azure, on your laptop. Useful for development without using the
+free Azure hours, and as the fallback if the network fails on demo day.
+
+**You need** Docker Desktop (on Windows, with the WSL 2 backend), about 2.5 GB of free disk and
+about 2 GB of free memory. Nothing else: the image carries the 25 models, the feature pack and the
+score table.
+
+1. Start Docker Desktop and wait until it shows **Engine running**. If `docker` later says it
+   cannot connect to the Docker API, this is the step that was missed.
+2. Download the image (about 520 MB; only needed once per model version):
+
+   ```
+   docker pull egysl/shopsphere-predict:e7_v1
+   ```
+
+3. Start it. `-e MAX_BATCH=1000` gives the same 1,000-id batch limit as the live service; the
+   `e7_v1` image was built before that became the default, so without it the local limit is 5,000:
+
+   ```
+   docker run --rm -p 7860:7860 -e MAX_BATCH=1000 egysl/shopsphere-predict:e7_v1
+   ```
+
+   It is ready when the terminal prints a line starting `ready:`, about a second after it starts.
+4. Open http://localhost:7860/health — it should show `"status":"ok"` and `"models_loaded":25`.
+   Then http://localhost:7860/docs for the API page. In code, use
+   `BASE = "http://localhost:7860"` with the examples in A.
+5. Stop it with **Ctrl+C** in the terminal.
+
+If port 7860 is already taken, use `-p 8000:7860` and `http://localhost:8000` instead. On an
+Apple-silicon Mac the image runs under emulation, which is slower but works. To run from the source
+code instead of the image, see [`README.md` → Running it locally](README.md#running-it-locally);
+that route needs the database to build the feature pack.
+
+### Things to know
+
+1. **The first call after a quiet spell takes about 6 seconds.** The live service scales to zero
+   after 5 idle minutes and has to start again. Use a timeout of at least 60 seconds, as above.
+2. **`/scores` takes at most 1,000 ids.** A larger request gets a 413 error. Split it into chunks,
+   or read the scores file.
+3. **Store `model_version` with every score you keep.** It changes to `e8_v1` after the retrain,
+   and every response carries it, so old and new scores never get mixed up.
+4. **Don't poll the live API.** Each call keeps the service awake for 5 minutes, so a dashboard that
+   refreshes every few seconds would keep it running all day, use up the roughly 50 free hours a
+   month, and then draw on the Azure credit that pays for it. Build tables from the scores file;
+   use the API for single lookups and the live demo. A local copy (C) has no such limit.
+
+And two for specific agents:
+
+- **Analytics:** never calculate precision@k, AUC or PR-AUC from these scores. They average all 25
+  models, and 20 of them saw each of the 64,000 training customers, so the numbers come out too
+  good. The honest figures are the out-of-fold ones in `models/egus/results/metrics.json`.
+- **Compliance:** `/reasons/{customer_id}` returns 501 ("not yet") until Week 12.
+
+## 2. Timeline
 
 | Date | What happened |
 |---|---|
-| 24 Nov 2026 | Measured the bundle and database; chose real inference in the container, a frozen feature pack and a precomputed score table (§2, decisions 1–4) |
+| 24 Nov 2026 | Measured the bundle and database; chose real inference in the container, a frozen feature pack and a precomputed score table (§3, decisions 1–4) |
 | 27 Nov | Service built and measured: feature pack 18.6 MB, startup 0.6 s, parity checks passing |
 | 3 Dec | Merged into `main`: interface spec, `predict.py` change, service and Dockerfile (PR #13); build fix for short commit SHAs (PR #14); `/` redirects to `/docs` (PR #15) |
 | 5 Dec | Deployed to Azure Container Apps, Hugging Face having been dropped once Docker Spaces turned out to be paid; every verification check passed; deploy docs updated for Azure (PR #16) |
 | 22 Dec | Spec corrected to match the running service (PR #17); live service rechecked |
-| Next | E8 redeploy after the A4 data fix (§6) |
+| Next | E8 redeploy after the A4 data fix (§9) |
 
-## 2. Decisions
+## 3. Decisions
 
 Each decision records what else was considered and the evidence it rests on.
 
@@ -87,7 +180,7 @@ Each decision records what else was considered and the evidence it rests on.
     assessor see it work. Nothing returns all 80,000 rows in one call: `/scores` is capped at 1,000
     ids and `/contact-list` at k = 50,000.
 
-## 3. First-time setup on Azure (5 Dec)
+## 4. First-time setup on Azure (5 Dec)
 
 Recorded so the deployment can be rebuilt from scratch.
 
@@ -105,7 +198,7 @@ Image `egysl/shopsphere-predict:e7_v1`, digest
 `REPO_SHA=12234b2`. The digest equals the ID of the image built and tested locally, so the deployed
 image is the tested one.
 
-## 4. Redeploying a new model version
+## 5. Redeploying a new model version
 
 1. Follow [`README.md` → After a retrain](README.md#after-a-retrain), steps 1–4: publish the new
    bundle, rebuild the feature pack, regenerate `outputs/scores_<version>.csv`, then build, test
@@ -115,9 +208,9 @@ image is the tested one.
 3. Azure portal → Container Apps → `shopsphere-predict` → **Containers** → edit the container: change
    the image tag and, unless the Dockerfile sets it, `MODEL_VERSION`. Saving creates a new revision.
    Some Express settings are in the separate interface at containerapps.azure.com.
-4. Run the checklist in §5 against the live URL. The expected scores and ranks change with the
+4. Run the checklist in §6 against the live URL. The expected scores and ranks change with the
    model, so take them from the new scores file.
-5. Record the version, digest and results in `README.md` and in §1 here, then tell the three agent
+5. Record the version, digest and results in `README.md` and in §2 here, then tell the three agent
    owners the version changed. Every response carries `model_version`, so cached scores can be
    spotted.
 6. Re-measure memory on a 1,000-id batch if the feature pack grew. The limit is 2 GiB.
@@ -125,7 +218,7 @@ image is the tested one.
 Before a live demo, set min replicas to 1 an hour beforehand and back to 0 afterwards. A two-hour
 demo uses two of the roughly 50 free hours.
 
-## 5. Verification checklist
+## 6. Verification checklist
 
 Run after every deploy. Expected values are for `e7_v1`.
 
@@ -155,7 +248,7 @@ Two notes on the evidence:
 Spot checks since: 22 Dec, `/health` ok with `e7_v1` (6.4 s from a cold start) and `/score/33281`
 0.995062, rank 1.
 
-## 6. Problems hit and how they were fixed
+## 7. Problems hit and how they were fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
@@ -166,10 +259,10 @@ Spot checks since: 22 Dec, `/health` ok with `e7_v1` (6.4 s from a cold start) a
 | `RequestDisallowedByAzure` in Southeast Asia | Azure for Students region policy | Read the allowed list from the policy assignment; used Malaysia West (decision 9) |
 | First Azure deployment failed: `ExpressAzureMonitorLogDestNotSupported` | Azure Monitor chosen as the log destination on an Express environment | Logs set to "don't save" (decision 12) |
 | Express described as "preview" in our first notes | Microsoft's documentation pages still carried an old preview banner | Checked the announcement: generally available since 23 Sep 2026 |
-| "0 rank mismatches" first reported as parity evidence | Rank comes from the same table | Dropped; only the score difference counts (§5) |
+| "0 rank mismatches" first reported as parity evidence | Rank comes from the same table | Dropped; only the score difference counts (§6) |
 | Spec disagreed with the running service | It listed a `model_version` column the scores file never had, a `built` field `/health` never returned, and no `fair=region` | Spec corrected (PR #17) |
 
-## 7. What we would not trust in production
+## 8. What we would not trust in production
 
 - **The score table is a second copy of the model's output.** If someone redeploys with a stale
   scores file, ranks and contact lists go wrong while live scores stay right. A test catches it, but
@@ -185,10 +278,10 @@ Spot checks since: 22 Dec, `/health` ok with `e7_v1` (6.4 s from a cold start) a
 - **The registry token can expire.** If it does, the next image pull fails. Check its expiry on Docker
   Hub before the Final.
 
-## 8. Still open
+## 9. Still open
 
 - **E8 redeploy.** The A4 fix (blank the 1,484 session durations the database caps at 4 hours, and
-  add a missing-value flag), retrain, and redeploy as `e8_v1` using §4.
+  add a missing-value flag), retrain, and redeploy as `e8_v1` using §5.
 - At that rebuild, update the Hugging Face comment on `/` and the "GRU + MLP" docstring in
   `app/main.py`, and the "Space page" docstring in `test_service.py`. They are left until then
   because changing `main.py` means rebuilding the image.
