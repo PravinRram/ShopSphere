@@ -6,6 +6,9 @@ scores for the three agents and the dashboard. The contract is
 [`docs/specs/scoring_interface.md`](../docs/specs/scoring_interface.md); this is its
 implementation.
 
+How it was deployed, the decisions behind it, the problems hit along the way and the checklist
+for every redeploy: [`DEPLOYMENT.md`](DEPLOYMENT.md).
+
 ## Where it runs
 
 **https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontainerapps.io** — open
