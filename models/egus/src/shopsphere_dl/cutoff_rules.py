@@ -19,6 +19,15 @@ Rules (lecturer ruling, 5 Nov 2026; claude/shopsphere_db_guide.md, "Cutoff rules
      loyalty_score, email_open_rate, avg_review_score, credit_limit, customer_tier
      (tier is recomputed from spend), discount_usage_rate (recomputed), and the
      preference-centre table.
+
+Data correction (audit A4), applied when the tables are loaded: the database trims the
+1,484 sessions that claim to last over 5 hours to 4 hours (`session_duration_capped`).
+Those timings are broken, not long visits (personA_browsing.ipynb, chart 2: an empty gap
+from 2.8 to 5.6 hours, and the same few pages as a five-minute visit), so `load_tables`
+also gives the corrected version: `session_duration_clean` is the raw duration where the
+two columns agree and missing where they differ, and `duration_is_missing` flags those
+sessions. Feature code uses it only when asked (`duration_fix=True`, run E8 onwards), so
+models trained before the fix keep the inputs they were trained on.
 """
 from __future__ import annotations
 
@@ -53,9 +62,13 @@ def load_tables(db_path: str) -> Tables:
     con = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
     q = lambda sql: pd.read_sql_query(sql, con)
     customers = q("SELECT customer_id, age, age_is_missing, country_code, region, signup_date FROM customers")
-    sessions = q("""SELECT session_id, customer_id, session_timestamp, session_duration_capped,
+    sessions = q("""SELECT session_id, customer_id, session_timestamp, session_duration, session_duration_capped,
                            pages_viewed, pages_viewed_is_missing, cart_additions, bounce_flag,
                            traffic_source, device_type, campaign_id FROM sessions""")
+    # Audit A4 (module docstring): blank, rather than trim, the sessions the database capped.
+    capped = sessions.session_duration != sessions.session_duration_capped
+    sessions["duration_is_missing"] = capped.astype(int)
+    sessions["session_duration_clean"] = sessions.session_duration.where(~capped)
     transactions = q("""SELECT transaction_id, customer_id, transaction_timestamp, order_value, items_count,
                                payment_method, discount_applied, shipping_speed, high_value_flag FROM transactions""")
     deliveries = q("""SELECT transaction_id, ship_date, promised_date, delivered_date, delay_days, delivery_status

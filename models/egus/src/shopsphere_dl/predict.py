@@ -28,7 +28,7 @@ from .dataset import SnapshotRows
 from .export import build_model
 from .features_extra import add_extra, load_extra
 from .features_static import build
-from .sequences import CATEGORICAL as SEQ_CATEGORICAL, EventStore
+from .sequences import CATEGORICAL as SEQ_CATEGORICAL, EventStore, numeric_columns
 
 
 def customer_ids(db: str, who: str) -> np.ndarray:
@@ -76,15 +76,19 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
     """
     with open(os.path.join(bundle, "manifest.json")) as f:
         manifest = json.load(f)
+    duration_fix = manifest["settings"].get("duration_fix", False)    # audit A4: E8 onwards; absent before
     t0 = time.time()
     if rows is None:
         tables = tables if tables is not None else load_tables(db)
-        store = store if store is not None else EventStore.from_tables(tables)
+        store = store if store is not None else EventStore.from_tables(tables, duration_fix=duration_fix)
     assert store is not None, "pass store= when passing rows="
     for c in SEQ_CATEGORICAL:                     # embedding sizes depend on these lists: they must match
         assert list(map(str, store.vocab[c])) == manifest["event_vocab"][c], f"event vocabulary changed: {c}"
+    assert store.numeric.shape[1] == len(numeric_columns(duration_fix)), (
+        f"the event store has {store.numeric.shape[1]} numbers per event but the bundle expects "
+        f"{len(numeric_columns(duration_fix))}: it was built with a different duration_fix setting")
     if rows is None:
-        rows = build(tables, SNAPSHOT, ids)
+        rows = build(tables, SNAPSHOT, ids, duration_fix=duration_fix)
         extra = manifest["settings"].get("extra", "")             # e4t_v1 has none; e7 adds crm,geo
         if extra:
             rows = add_extra(rows, load_extra(db), extra)

@@ -21,10 +21,16 @@ pytestmark = pytest.mark.skipif(not os.path.exists(os.path.join(BUNDLE, "manifes
                                 reason="no exported bundle")
 
 
+def _manifest():
+    with open(os.path.join(BUNDLE, "manifest.json")) as f:
+        return json.load(f)
+
+
 @pytest.fixture(scope="module")
 def data():
     t = load_tables(DB)
-    return t, EventStore.from_tables(t)
+    fix = _manifest()["settings"].get("duration_fix", False)      # audit A4: E8 bundles onwards
+    return t, EventStore.from_tables(t, duration_fix=fix)
 
 
 def test_manifest_checks_passed():
@@ -35,7 +41,7 @@ def test_manifest_checks_passed():
 
 
 def test_one_model_reproduces_its_out_of_fold_scores(data):
-    path = os.path.join(OOF_DIR, "oof_E4T_seed1.csv")
+    path = os.path.join(OOF_DIR, f"oof_{_manifest()['run']}_seed1.csv")       # e.g. oof_E7_seed1.csv
     if not os.path.exists(path):
         pytest.skip("no out-of-fold file")
     oof = pd.read_csv(path)

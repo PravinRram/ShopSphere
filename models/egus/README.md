@@ -17,7 +17,7 @@
 | Comparisons, significance tests, fairness | [`results/`](results/): `compare_*`, `bootstrap_*` (incl. `bootstrap_e7_vs_03.csv`), `bias_e7.csv`, `confusion_matrix_e7_seed1.png` |
 | Shared split files | [`folds.csv`](folds.csv) (5 customer folds), [`holdout_8020_ids.csv`](holdout_8020_ids.csv) (team holdout) |
 | Test-set predictions | [`results/test_E7.csv`](results/test_E7.csv) |
-| Tests | [`tests/`](tests/) (51 passed, 3 skipped) |
+| Tests | [`tests/`](tests/): 68. All pass with the `e7_v1` weights (`SHOPSPHERE_BUNDLE`) and `SHOPSPHERE_OOF_DIR=results`; without the weights the 3 in `test_predict.py` are skipped |
 | Trained weights | GitHub Release `egus-e7-v1` (link in section 5) |
 | PR1 slides and charts | [`docs/slides/egus/`](../../docs/slides/egus/) |
 | AI Use Log | [`docs/ai_use_logs/egus.md`](../../docs/ai_use_logs/egus.md) |
@@ -67,7 +67,7 @@ A two-branch PyTorch network that predicts whether a customer buys between 1 and
 - `notebooks/kaggle_e7t_tune.ipynb`: the re-tune (E7T).
 - `src/shopsphere_dl/`: the package (features, sequences, model, training, tuning, export, prediction, fairness).
 - `tests/`: `pytest tests` with the environment below set (leakage, extra features, fairness, model,
-  prediction; 51 passed, 3 skipped on 19 Nov).
+  prediction; 51 passed, 3 skipped on 19 Nov; 68 from 23 Dec with the A4 duration-fix tests, see section 8).
 - `scripts/compare_e7.py`: comparison tables, paired bootstrap and bias check.
 
 ```bash
@@ -151,6 +151,9 @@ ranked list: the top 6,709 each week, shared fairly by age, go to the Targeting 
 - `shopsphere.db` stores **both** `session_duration` (raw, max 89,948 s) and `session_duration_capped`,
   which caps the 1,484 sessions over 5 h at 4 h. `cutoff_rules.load_tables` selects the capped column, so
   E7 trains on capped durations. The browsing cleaning (`data_prep/egus/personA_browsing.ipynb`) blanks
-  those sessions instead. Adopting that rule needs a change to the feature code and a retrain — **not** a
-  database rebuild, since the raw column is already in the table (planned for PR2).
+  those sessions instead. The feature code now applies that rule when asked (`--duration-fix`, audit A4):
+  `load_tables` marks the 1,484 sessions, the event sequence gets a blank duration and a `duration_missing`
+  flag, and `avg_session_duration_s` leaves them out. Nothing else changes (`tests/test_duration_fix.py`),
+  and without the flag every input is exactly as before, so E7 and the deployed `e7_v1` are unaffected.
+  Run E8 is E7 retrained with the fix (`notebooks/kaggle_e8_train.ipynb`); its results go here when it has run.
 - Code written with Claude (claude.ai). See `docs/ai_use_logs/egus.md`.

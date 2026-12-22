@@ -5,6 +5,8 @@
     python -m shopsphere_dl.train --run E4 --seed 1 --params best_params.json --name E4T   # tuned settings
     python -m shopsphere_dl.train --run E4 --seed 1 --params best_params.json --name E7 --extra crm,geo
         # E4T settings + profile/consent columns (30 Sep snapshot only) + regional data (features_extra.py)
+    python -m shopsphere_dl.train --run E4 --seed 1 --params best_params.json --name E8 --extra crm,geo --duration-fix
+        # E7 + the audit A4 data correction: the 1,484 capped session durations blank and flagged (cutoff_rules.py)
 
 Paths come from SHOPSPHERE_DB, SHOPSPHERE_FOLDS and SHOPSPHERE_OUT (Kaggle: /kaggle/working).
 
@@ -39,7 +41,7 @@ from .features_extra import add_extra, feature_lists, load_extra, parse_groups
 from .features_static import build
 from .folds import split
 from .model import TwoBranchNet
-from .sequences import CATEGORICAL as SEQ_CATEGORICAL, NUMERIC as SEQ_NUMERIC, TIME as SEQ_TIME, EventStore
+from .sequences import CATEGORICAL as SEQ_CATEGORICAL, TIME as SEQ_TIME, EventStore, numeric_columns
 from .snapshots import ALL_CUTOFFS, load_train_labels, snapshot_labels
 
 PRESETS = {   # experiment ladder in claude/dl_training_plan.md
@@ -75,6 +77,7 @@ class TrainConfig:
     num_workers: int = 2
     folds: list = field(default_factory=lambda: [0, 1, 2, 3, 4])
     extra: str = ""                         # extra static feature groups, e.g. "crm,geo" (features_extra.py)
+    duration_fix: bool = False              # audit A4: capped session durations blank + flagged (E8 onwards)
     max_train_rows: int | None = None       # smoke tests only
 
 
@@ -88,9 +91,10 @@ def set_seed(seed: int) -> None:
 class Data:
     """Everything that does not depend on the fold: snapshot rows and the event store."""
 
-    def __init__(self, db: str, folds_path: str, customer_ids=None, extra=()):
+    def __init__(self, db: str, folds_path: str, customer_ids=None, extra=(), duration_fix: bool = False):
         t0 = time.time()
         self.extra = parse_groups(extra)
+        self.duration_fix = bool(duration_fix)
         tables = load_tables(db)
         labels = load_train_labels(db)
         if customer_ids is not None:
@@ -98,12 +102,14 @@ class Data:
         parts = []
         for c in ALL_CUTOFFS:
             lab = snapshot_labels(tables, labels, c)
-            parts.append(lab.merge(build(tables, c, lab.customer_id).drop(columns="cutoff"), on="customer_id"))
+            parts.append(lab.merge(build(tables, c, lab.customer_id, duration_fix=self.duration_fix)
+                                   .drop(columns="cutoff"), on="customer_id"))
         self.rows = add_extra(pd.concat(parts, ignore_index=True), load_extra(db), self.extra)
-        self.store = EventStore.from_tables(tables)
+        self.store = EventStore.from_tables(tables, duration_fix=self.duration_fix)
         self.folds = pd.read_csv(folds_path)
         print(f"data: {len(self.rows):,} snapshot rows, {len(self.store.day):,} events, "
-              f"extra features {self.extra or 'none'}, {time.time() - t0:.0f}s", flush=True)
+              f"extra features {self.extra or 'none'}, A4 duration fix {'on' if self.duration_fix else 'off'}, "
+              f"{time.time() - t0:.0f}s", flush=True)
 
 
 def _predict(model, dl, device) -> tuple[np.ndarray, np.ndarray]:
@@ -128,6 +134,7 @@ def train_fold(data: Data, cfg: TrainConfig, fold: int, out_dir: str, device: to
     if cfg.max_train_rows and len(train_rows) > cfg.max_train_rows:
         train_rows = train_rows.sample(cfg.max_train_rows, random_state=cfg.seed)
     assert parse_groups(cfg.extra) == data.extra, "Data was built with different extra features"
+    assert cfg.duration_fix == data.duration_fix, "Data was built with a different duration setting"
     prep = StaticPreprocessor(*feature_lists(cfg.extra)).fit(train_rows, seed=cfg.seed)   # training rows only
     ds_tr = SnapshotRows(train_rows, prep, data.store, cfg.n_events)
     ds_va = SnapshotRows(valid_rows, prep, data.store, cfg.n_events)
@@ -135,7 +142,8 @@ def train_fold(data: Data, cfg: TrainConfig, fold: int, out_dir: str, device: to
     dl_va = loader(ds_va, cfg.eval_batch_size, shuffle=False, num_workers=cfg.num_workers)
 
     seq_cards = [len(data.store.vocab[c]) + 1 for c in SEQ_CATEGORICAL]
-    model = TwoBranchNet(prep.n_numeric, prep.cat_cardinalities, len(SEQ_NUMERIC), len(SEQ_TIME), seq_cards,
+    n_seq_numeric = len(numeric_columns(cfg.duration_fix))                    # 9 numbers per event, 10 with A4
+    model = TwoBranchNet(prep.n_numeric, prep.cat_cardinalities, n_seq_numeric, len(SEQ_TIME), seq_cards,
                          hidden=cfg.hidden, gru_layers=cfg.gru_layers, dropout=cfg.dropout, pooling=cfg.pooling,
                          use_static=cfg.use_static, use_sequence=cfg.use_sequence).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
@@ -249,10 +257,12 @@ def main():
     p.add_argument("--params", default=None, help="JSON of tuned settings (best_params.json from tune.py)")
     p.add_argument("--name", default=None, help="run name for output files, e.g. E4T for the tuned E4")
     p.add_argument("--extra", default="", help="extra static feature groups: crm, geo (features_extra.py)")
+    p.add_argument("--duration-fix", action="store_true",
+                   help="audit A4: blank and flag the 1,484 capped session durations (E8 onwards)")
     a = p.parse_args()
     cfg = TrainConfig(run=a.run, seed=a.seed, pooling=a.pooling, max_epochs=a.max_epochs,
                       folds=[int(f) for f in a.folds.split(",")], num_workers=a.num_workers,
-                      extra=",".join(parse_groups(a.extra)), **PRESETS[a.run])
+                      extra=",".join(parse_groups(a.extra)), duration_fix=a.duration_fix, **PRESETS[a.run])
     if a.params:                                         # tuned settings override the starting ones
         with open(a.params) as f:
             tuned = json.load(f)["params"]
@@ -270,7 +280,8 @@ def main():
     if a.sample:
         ids = load_train_labels(db).sample(a.sample, random_state=0).customer_id
         cfg.run = f"{cfg.run}-sample{a.sample}"
-    data = Data(db, os.environ.get("SHOPSPHERE_FOLDS", "folds.csv"), customer_ids=ids, extra=cfg.extra)
+    data = Data(db, os.environ.get("SHOPSPHERE_FOLDS", "folds.csv"), customer_ids=ids, extra=cfg.extra,
+                duration_fix=cfg.duration_fix)
     run(cfg, data, out)
 
 
