@@ -1,7 +1,7 @@
 # Scoring interface — contract for the agents
 
 Owner: Egus (team base model). Status: **draft for team agreement**, written Week 6.
-Model: E7, GRU + MLP, 25 models (5 folds × 5 seeds), bundle `e7_v1`.
+Model: E7, GRU with attention pooling + MLP, 25 models (5 folds × 5 seeds), bundle `e7_v1`.
 
 This is the one way the agents get purchase scores. Agreeing it now means the three agents can be
 built against a stable shape while the model underneath keeps changing — it will change at least
@@ -33,7 +33,9 @@ Both return identical numbers for the same `model_version`.
 | `customer_id` | integer | All 80,000 customers. IDs are plain integers (0-79,999), not codes |
 | `score` | float 0–1 | Calibrated probability of a purchase 1–30 Oct 2024 |
 | `rank` | int | 1 = highest score |
-| `model_version` | string | Same on every row, e.g. `e7_v1` |
+
+The model version is in the file name, not in a column. (Earlier drafts of this spec listed a
+`model_version` column; the published file has never had one.)
 
 A companion `outputs/contact_list_<model_version>_k<k>_<fair>.csv` holds a pre-built weekly list
 with the fairness allocation already applied, for anyone who does not want to redo it.
@@ -47,7 +49,9 @@ Base URL: `https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecon
 
 ### `GET /health`
 ```json
-{ "status": "ok", "model_version": "e7_v1", "models_loaded": 25, "built": "2026-11-30T12:00:00Z" }
+{ "status": "ok", "model_version": "e7_v1", "models_loaded": 25, "customers": 80000,
+  "snapshot": "2024-09-30", "no_history_customers": 6455,
+  "startup_seconds": 0.8, "uptime_seconds": 2.2 }
 ```
 
 ### `GET /score/{customer_id}`
@@ -77,7 +81,7 @@ Unknown ids come back in `not_found` rather than failing the whole request.
 | Parameter | Default | Meaning |
 |---|---|---|
 | `k` | required | List size. See §4 |
-| `fair` | `none` | `none`, `age` or `tier` — the grouping for equal-opportunity allocation |
+| `fair` | `none` | `none`, `age`, `tier` or `region` — the grouping for equal-opportunity allocation |
 | `alpha` | `1.0` | `0` = plain top-k by score, `1` = equal expected recall across groups |
 
 ```json
