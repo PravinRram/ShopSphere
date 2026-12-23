@@ -1,7 +1,7 @@
 """ShopSphere purchase-scoring service.
 
-Serves the team base model (E7: GRU + MLP, 25 models) over the contract in
-`docs/specs/scoring_interface.md`.
+Serves the team base model (GRU with attention pooling + MLP, 25 models; which version is in
+MODEL_VERSION, currently e8_v1) over the contract in `docs/specs/scoring_interface.md`.
 
 Two design points worth knowing before reading the code:
 
@@ -18,6 +18,7 @@ with live inference to about 1e-9.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from contextlib import asynccontextmanager
@@ -32,15 +33,15 @@ from app.pack import load as load_pack
 from shopsphere_dl import predict
 from shopsphere_dl.fairness import allocate
 
-BUNDLE = os.environ.get("BUNDLE_DIR", "/app/artifacts/e7_v1")
+BUNDLE = os.environ.get("BUNDLE_DIR", "/app/artifacts/e8_v1")
 PACK = os.environ.get("PACK_DIR", "/app/artifacts/feature_pack")
 SCORES = os.environ.get("SCORES_CSV", "/app/artifacts/scores.csv")
-MODEL_VERSION = os.environ.get("MODEL_VERSION", "e7_v1")
+MODEL_VERSION = os.environ.get("MODEL_VERSION", "e8_v1")
 MAX_BATCH = int(os.environ.get("MAX_BATCH", "5000"))
 MAX_K = int(os.environ.get("MAX_K", "50000"))
 
 # Age bands exactly as scripts/compare_e7.py cuts them, so a list from this service matches the
-# fairness numbers reported for E7. Customers with no age form their own group; compare_e7 calls
+# fairness numbers reported for E7 and E8. Customers with no age form their own group; compare_e7 calls
 # it "nan" because it casts after cutting, and we relabel it for display only -- the partition,
 # and so the allocation, is identical.
 AGE_BINS = [0, 24, 34, 44, 54, 200]
@@ -58,10 +59,27 @@ def age_band(rows: pd.DataFrame) -> pd.Series:
     return band.where(rows.age.notna(), "unknown")
 
 
+def check_pack_matches_bundle(pack_meta: dict, bundle_dir: str) -> None:
+    """Refuse to start on a feature pack built for a different kind of bundle.
+
+    From E8 the bundle can be trained with the A4 duration fix, which gives each event a tenth
+    number. A pack built without it (or with it, for an older bundle) would make every request
+    fail; better to fail once, at startup, with the reason.
+    """
+    with open(os.path.join(bundle_dir, "manifest.json")) as f:
+        want = bool(json.load(f)["settings"].get("duration_fix", False))
+    got = bool(pack_meta.get("duration_fix", False))         # packs before E8 have no entry
+    if got != want:
+        raise RuntimeError(f"feature pack was built with duration_fix={got} but the bundle in "
+                           f"{bundle_dir} was trained with duration_fix={want}: rebuild the pack "
+                           f"from this bundle (deploy/build_feature_pack.py)")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     t0 = time.time()
     rows, store, pack_meta = load_pack(PACK)                 # re-hashes every file
+    check_pack_matches_bundle(pack_meta, BUNDLE)             # same inputs as the bundle was trained on
     models = predict.load_models(BUNDLE, store.vocab)        # the expensive step, done once
     scores = pd.read_csv(SCORES).set_index("customer_id")
     groups = pd.DataFrame({"age_band": age_band(rows).values,
@@ -96,9 +114,9 @@ def _rank(cid: int) -> int | None:
 
 @app.get("/", include_in_schema=False)
 def root():
-    # The Hugging Face Space page shows whatever the app returns at "/". Without this, anyone
-    # opening the Space -- an assessor included -- sees {"detail": "Not Found"} and reasonably
-    # concludes it is broken. /docs is FastAPI's interactive page for every endpoint below.
+    # Opening the service's URL lands on "/". Without this, anyone opening it -- an assessor
+    # included -- sees {"detail": "Not Found"} and reasonably concludes it is broken. /docs is
+    # FastAPI's interactive page for every endpoint below.
     return RedirectResponse("/docs")
 
 

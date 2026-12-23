@@ -9,9 +9,9 @@
 FROM python:3.13-slim
 
 ARG REPO_SHA
-ARG BUNDLE_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e7-v1/e7_v1.zip
-ARG PACK_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e7-v1/feature_pack.zip
-ARG SCORES_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e7-v1/scores_e7_v1.csv
+ARG BUNDLE_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e8-v1/e8_v1.zip
+ARG PACK_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e8-v1/feature_pack.zip
+ARG SCORES_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e8-v1/scores_e8_v1.csv
 
 WORKDIR /app
 
@@ -34,11 +34,16 @@ RUN curl -fsSL "https://github.com/PravinRram/ShopSphere/archive/${REPO_SHA}.tar
  && tar -xzf /tmp/repo.tgz -C /tmp/repo --strip-components=1 \
  && cp -r /tmp/repo/models/egus/src/shopsphere_dl /app/shopsphere_dl \
  && rm -rf /tmp/repo.tgz /tmp/repo
-# Fail the BUILD, with a reason, if REPO_SHA predates the deploy change -- otherwise the image
-# builds fine and then dies at startup with an AttributeError that says nothing useful.
+# Fail the BUILD, with a reason, if REPO_SHA is too old for this bundle -- otherwise the image
+# builds fine and then dies at startup with an error that says nothing useful. It needs the
+# deploy change (predict.load_models) and, for e8_v1, the A4 duration fix (sequences.numeric_columns,
+# PR #20), without which the 10-number events of an E8 bundle cannot be read.
 RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl.predict import load_models" \
  || (echo "REPO_SHA=$REPO_SHA predates the deploy change (no predict.load_models)." \
           "Use a commit from after the deploy PR merged." && exit 1)
+RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl.sequences import numeric_columns" \
+ || (echo "REPO_SHA=$REPO_SHA predates the A4 duration fix (PR #20), which an e8_v1 bundle needs." \
+          "Use a commit from after PR #20 merged." && exit 1)
 
 # Weights, feature pack and precomputed scores. Never committed: they are published on the
 # GitHub Release and pulled here, so there is one source of truth for them.
@@ -48,6 +53,12 @@ RUN mkdir -p /app/artifacts \
  && curl -fsSL "$SCORES_URL"  -o /app/artifacts/scores.csv \
  && rm -f /tmp/bundle.zip /tmp/pack.zip \
  && ls -la /app/artifacts
+# Each release zip must unpack to one top folder: e8_v1/ (matching BUNDLE_DIR below) and
+# feature_pack/. A zip made from inside the folder unpacks flat, which would otherwise only show
+# up at startup as a missing manifest.
+RUN test -f /app/artifacts/e8_v1/manifest.json && test -f /app/artifacts/feature_pack/manifest.json \
+ || (echo "release zips must each contain one top folder: e8_v1/ and feature_pack/" \
+     && ls -R /app/artifacts | head -20 && exit 1)
 
 COPY app/ /app/app/
 
@@ -55,14 +66,14 @@ COPY app/ /app/app/
 # 5,000, so 1,000 is what keeps the 2 GiB Azure container safe. The code default stays 5,000;
 # this makes the image safe even if the platform setting is forgotten.
 ENV PYTHONPATH=/app \
-    BUNDLE_DIR=/app/artifacts/e7_v1 \
+    BUNDLE_DIR=/app/artifacts/e8_v1 \
     PACK_DIR=/app/artifacts/feature_pack \
     SCORES_CSV=/app/artifacts/scores.csv \
-    MODEL_VERSION=e7_v1 \
+    MODEL_VERSION=e8_v1 \
     MAX_BATCH=1000
 
 EXPOSE 7860
-# Startup re-hashes every feature-pack file against its manifest and asserts the event vocabulary
-# still matches the bundle, so a mismatched artifact fails loudly here rather than quietly
-# serving wrong numbers.
+# Startup re-hashes every feature-pack file against its manifest, checks the pack was built with
+# the bundle's duration setting, and asserts the event vocabulary still matches the bundle, so a
+# mismatched artifact fails loudly here rather than quietly serving wrong numbers.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
