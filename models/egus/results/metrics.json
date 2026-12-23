@@ -21,5 +21,27 @@
         "Accuracy": 0.8366,
         "Optimal_Threshold": 0.26
     },
+    "E8_GRU_MLP_seed1": {
+        "Split": "Team 80/20 holdout ids (12,800, holdout_8020_ids.csv); each customer scored out of fold by a model that never saw them",
+        "Seed": 1,
+        "ROC_AUC": 0.8752,
+        "PR_AUC": 0.5758,
+        "Best_F1": 0.5446,
+        "Recall": 0.6579,
+        "Precision": 0.4646,
+        "Accuracy": 0.8397,
+        "Optimal_Threshold": 0.27
+    },
+    "E8_GRU_MLP_5seeds": {
+        "Split": "Team 80/20 holdout ids (12,800, holdout_8020_ids.csv); each customer scored out of fold by a model that never saw them",
+        "Seed": "1-5 (mean)",
+        "ROC_AUC": 0.8772,
+        "PR_AUC": 0.579,
+        "Best_F1": 0.5488,
+        "Recall": 0.6247,
+        "Precision": 0.4893,
+        "Accuracy": 0.8503,
+        "Optimal_Threshold": 0.29
+    },
     "Threshold_rule": "best F1 over np.arange(0.2, 0.8, 0.01), as in the 02 notebook"
 }

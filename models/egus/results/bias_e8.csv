@@ -1,0 +1,10 @@
+group,value,customers,actual_rate,mean_prediction,recall_plain,recall_age_fair
+age_band,25-34,14907,0.1623,0.1648,0.468,0.431
+age_band,35-44,18026,0.1395,0.142,0.425,0.436
+age_band,45-54,12452,0.1243,0.1291,0.391,0.439
+age_band,55+,6183,0.1145,0.1111,0.332,0.421
+age_band,<25,9090,0.1784,0.1825,0.515,0.442
+age_band,nan,3342,0.1541,0.1548,0.4,0.408
+region_tier,Tier1,27964,0.1493,0.1493,0.441,0.437
+region_tier,Tier2,20036,0.1444,0.1471,0.434,0.431
+region_tier,Tier3,16000,0.1411,0.1477,0.436,0.43
