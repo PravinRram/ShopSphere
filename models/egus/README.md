@@ -1,8 +1,12 @@
-# Egus's Deep Learning Model: GRU + MLP (TwoBranchNet), run E7
+# Egus's Deep Learning Model: GRU + MLP (TwoBranchNet), runs E7 and E8
 
 > **Team base model.** This model won the PR1 bake-off (19 Nov 2026) and is the model the team's agents
 > build on. Owner: Egus (team lead). Every file in `models/egus/` is mine; my work in shared folders
 > starts with `egus_` or is listed below.
+>
+> **Current version: E8** (23 Dec 2026), which is E7 retrained on corrected session durations (section 4a).
+> Sections 1–4 are the PR1 record for E7. The live scoring service runs `e7_v1` until it is redeployed with
+> `e8_v1` (`deploy/README.md`).
 
 ## For the assessor: where to find my work
 | What | Where |
@@ -12,13 +16,13 @@
 | What the cleaned browsing data contains, and every fix made | [`data_prep/egus/personA_browsing_output/`](../../data_prep/egus/personA_browsing_output/): the cleaned files (`sessions.csv.gz`, `geo_data.csv`, `campaign_daily_performance.csv`), data dictionary and `quality_log.csv` |
 | My own baseline: LightGBM (03), and how E7 compares with it | [`baseline_03/README.md`](baseline_03/README.md) |
 | Training code (Python package) | [`src/shopsphere_dl/`](src/shopsphere_dl/), code map in section 7 |
-| Training and tuning runs (Kaggle, GPU) | [`notebooks/kaggle_e7_train.ipynb`](notebooks/kaggle_e7_train.ipynb), [`notebooks/kaggle_e7t_tune.ipynb`](notebooks/kaggle_e7t_tune.ipynb) |
+| Training and tuning runs (Kaggle, GPU) | [`notebooks/kaggle_e7_train.ipynb`](notebooks/kaggle_e7_train.ipynb), [`notebooks/kaggle_e7t_tune.ipynb`](notebooks/kaggle_e7t_tune.ipynb), [`notebooks/kaggle_e8_train.ipynb`](notebooks/kaggle_e8_train.ipynb) |
 | Results in the team format | [`results/metrics.json`](results/metrics.json) |
-| Comparisons, significance tests, fairness | [`results/`](results/): `compare_*`, `bootstrap_*` (incl. `bootstrap_e7_vs_03.csv`), `bias_e7.csv`, `confusion_matrix_e7_seed1.png` |
+| Comparisons, significance tests, fairness | [`results/`](results/): `compare_*`, `bootstrap_*` (incl. `bootstrap_e7_vs_03.csv`; `bootstrap_e8.csv` is E8 against E7), `bias_e7.csv`, `bias_e8.csv`, `confusion_matrix_e7_seed1.png` |
 | Shared split files | [`folds.csv`](folds.csv) (5 customer folds), [`holdout_8020_ids.csv`](holdout_8020_ids.csv) (team holdout) |
-| Test-set predictions | [`results/test_E7.csv`](results/test_E7.csv) |
-| Tests | [`tests/`](tests/): 68. All pass with the `e7_v1` weights (`SHOPSPHERE_BUNDLE`) and `SHOPSPHERE_OOF_DIR=results`; without the weights the 3 in `test_predict.py` are skipped |
-| Trained weights | GitHub Release `egus-e7-v1` (link in section 5) |
+| Test-set predictions | [`results/test_E8.csv`](results/test_E8.csv) (current), [`results/test_E7.csv`](results/test_E7.csv) (PR1) |
+| Tests | [`tests/`](tests/): 68. All pass with the `e7_v1` or `e8_v1` weights (`SHOPSPHERE_BUNDLE`) and `SHOPSPHERE_OOF_DIR=results`; without the weights the 3 in `test_predict.py` are skipped |
+| Trained weights | GitHub Releases `egus-e8-v1` (current) and `egus-e7-v1` (links in section 5) |
 | PR1 slides and charts | [`docs/slides/egus/`](../../docs/slides/egus/) |
 | AI Use Log | [`docs/ai_use_logs/egus.md`](../../docs/ai_use_logs/egus.md) |
 
@@ -38,7 +42,8 @@ A two-branch PyTorch network that predicts whether a customer buys between 1 and
 
 - **Sequence branch:** the customer's last 128 sessions and orders, oldest to newest (17 values per event:
   9 numbers such as duration, pages and cart adds; 2 timing values in days before the cutoff; 6 categories
-  such as event type, device and traffic source). Each event is projected to 128 numbers and read by a GRU
+  such as event type, device and traffic source; E8 adds a 10th number, a flag for a blanked duration).
+  Each event is projected to 128 numbers and read by a GRU
   (1 layer, width 128). Attention pooling turns the GRU's memory over all events into one 128-number summary.
   A learned start token handles customers with no history.
 - **Static branch:** 51 customer facts (47 numeric, 4 categories as learned embeddings) through an MLP 256 → 128.
@@ -65,6 +70,8 @@ A two-branch PyTorch network that predicts whether a customer buys between 1 and
 - `notebooks/kaggle_e7_train.ipynb`: Kaggle run "ShopSphere E7" (GPU T4). Inputs: a dataset with
   `shopsphere.db` and `folds.csv`, and a dataset with a zip of this folder.
 - `notebooks/kaggle_e7t_tune.ipynb`: the re-tune (E7T).
+- `notebooks/kaggle_e8_train.ipynb`: Kaggle run E8 (GPU T4): tests, 5 seeds, comparison with E7, export,
+  test-set and full scoring. Input: `shopsphere_code_e8.zip` (this folder's code plus the reference scores).
 - `src/shopsphere_dl/`: the package (features, sequences, model, training, tuning, export, prediction, fairness).
 - `tests/`: `pytest tests` with the environment below set (leakage, extra features, fairness, model,
   prediction; 51 passed, 3 skipped on 19 Nov; 68 from 23 Dec with the A4 duration-fix tests, see section 8).
@@ -77,6 +84,7 @@ python -m shopsphere_dl.train --run E4 --seed 1 --params best_params.json --name
 python -m shopsphere_dl.export --run E7 --base E4 --params best_params.json --extra crm,geo \
     --ckpt-dir <checkpoints> --oof-dir <oof files> --out weights/e7_v1
 python -m shopsphere_dl.predict --bundle weights/e7_v1 --who test --out results/test_E7_scores.csv
+# E8: the same, with --name E8 / --run E8 and --duration-fix on train and export, bundle weights/e8_v1
 ```
 
 ## 3a. Cutoff compliance (lecturer's strict ruling, 5 Nov 2026)
@@ -114,6 +122,36 @@ Fairness: scores are calibrated in every age band and region tier. For the weekl
 equal-opportunity allocation by age (`fairness.allocate`) cuts the age gap in recall from 18.1 to 2.3 points
 for −0.005 precision (`results/bias_e7.csv`).
 
+## 4a. E8: E7 with corrected session durations (23 Dec 2026)
+E8 is E7 with one change: the 1,484 session durations that `shopsphere.db` trims to 4 hours are blanked and
+flagged instead (audit A4, section 8). Same settings, features, folds and seeds. Kaggle run
+`notebooks/kaggle_e8_train.ipynb`.
+
+**Decision rule, written into the notebook before the run.** A data correction is adopted because the old data
+was wrong, not because it scores higher, so E8 replaces E7 even on a tie or a small loss; the run would have
+stopped before export if ROC-AUC or PR-AUC fell more than 0.005 below E7. Forecast: a tie. **Result: a tie on
+every measure, so E8 is adopted.**
+
+| E8 against E7, 5 seeds each | E7 | E8 | E8 − E7 [95% paired-bootstrap interval] |
+|---|---|---|---|
+| Team holdout ROC-AUC (12,800) | 0.8771 | 0.8772 | +0.0001 [−0.0005, +0.0006] |
+| Team holdout PR-AUC | 0.5784 | 0.5790 | +0.0006 [−0.0017, +0.0030] |
+| 5-fold ROC-AUC (64,000) | 0.8752 | 0.8752 | −0.0000 [−0.0003, +0.0002] |
+| 5-fold PR-AUC | 0.5802 | 0.5803 | +0.0001 [−0.0008, +0.0010] |
+| 5-fold P@1000 | 0.884 | 0.887 | +0.003 [−0.012, +0.011] |
+| 5-fold P@2500 | 0.786 | 0.786 | +0.000 [−0.006, +0.009] |
+| 5-fold P@6709 (weekly list) | 0.6075 | 0.6081 | +0.0006 (not tested) |
+| 5-fold ECE (calibration) | 0.0048 | 0.0033 | −0.0015 (not tested) |
+
+Every interval contains zero, including on folds 1–4, which did not choose the settings
+(`results/bootstrap_e8.csv`). Team rule over `02` (team-reported): 5 seeds **+0.0085** (E7 +0.0078); seed 1
++0.0033 (E7 +0.0041). Fairness is unchanged: for the weekly list of 6,709, equal-opportunity allocation by age
+cuts the recall gap between the named age bands from 18.3 to 2.1 points, for list precision 0.6081 → 0.6028
+(`results/bias_e8.csv`). Holdout metrics in the team format: `results/metrics.json` (`E8_GRU_MLP_*`; best-F1
+threshold 0.29 for 5 seeds). The export re-scored every fold's validation customers and matched the
+out-of-fold logits (rank correlation above 0.99999 for all 25 models; GPU against CPU), and the bundle tests
+pass against `e8_v1`.
+
 ## 5. Files
 - `results/metrics.json`: holdout metrics in the team format.
 - `results/oof_E7_seed1..5.csv`: out-of-fold scores (`customer_id, fold, seed, score`).
@@ -123,6 +161,12 @@ for −0.005 precision (`results/bias_e7.csv`).
 - `results/compare_*`, `bootstrap_*`, `bias_e7.csv`, `confusion_matrix_e7_seed1.png`.
 - Weights (25 models, preprocessors and temperatures): GitHub Release `egus-e7-v1`, file `e7_v1.zip`.
   Link: https://github.com/PravinRram/ShopSphere/releases/tag/egus-e7-v1
+- E8 (section 4a): `results/oof_E8_seed1..5.csv` (`customer_id, fold, seed, score, logit`; the logit is kept
+  because `export.py` reads it to recover each fold's temperature), `results/holdout_E8.csv`,
+  `results/test_E8.csv` (`target` = 1 where the probability is at least 0.29), `compare_*_e8.csv`,
+  `bootstrap_e8.csv`, `bias_e8.csv`.
+- E8 weights: GitHub Release `egus-e8-v1`, file `e8_v1.zip` (`"duration_fix": true` in its manifest).
+  Link: https://github.com/PravinRram/ShopSphere/releases/tag/egus-e8-v1
 
 ## 6. Inputs and output
 ![Inputs and output](../../docs/slides/egus/egus_pr1_model_inputs_outputs.png)
@@ -155,5 +199,7 @@ ranked list: the top 6,709 each week, shared fairly by age, go to the Targeting 
   `load_tables` marks the 1,484 sessions, the event sequence gets a blank duration and a `duration_missing`
   flag, and `avg_session_duration_s` leaves them out. Nothing else changes (`tests/test_duration_fix.py`),
   and without the flag every input is exactly as before, so E7 and the deployed `e7_v1` are unaffected.
-  Run E8 is E7 retrained with the fix (`notebooks/kaggle_e8_train.ipynb`); its results go here when it has run.
+  Run E8 is E7 retrained with the fix: results in section 4a. In the 25-model scores, the 1,448 customers
+  with a capped session moved more than twice as much between E7 and E8 as everyone else (mean change
+  0.0081 against 0.0034).
 - Code written with Claude (claude.ai). See `docs/ai_use_logs/egus.md`.
