@@ -1,8 +1,9 @@
 # ShopSphere purchase-scoring service
 
-Serves the team base model — **E7**, a GRU with attention pooling over each customer's events plus
+Serves the team base model — **E8**, a GRU with attention pooling over each customer's events plus
 an MLP over customer facts, 25 checkpoints (5 folds × 5 seeds) — as the single source of purchase
-scores for the three agents and the dashboard. The contract is
+scores for the three agents and the dashboard. E8 is E7 retrained on corrected session durations
+(audit A4); it replaced E7 on 23 Dec 2026 (`models/egus/README.md` §4a). The contract is
 [`docs/specs/scoring_interface.md`](../docs/specs/scoring_interface.md); this is its
 implementation.
 
@@ -17,20 +18,22 @@ for every redeploy: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 | | |
 |---|---|
 | Host | Azure Container Apps, express environment, region Malaysia West (Azure for Students) |
-| Image | `docker.io/egysl/shopsphere-predict:e7_v1` (public) |
-| Image digest | `sha256:e70e7774b17bb673f681d896215f990f758362b7c6918d251244b946ff3b78bf` |
-| Scoring code | `REPO_SHA=12234b2` |
+| Image | `docker.io/egysl/shopsphere-predict:e8_v1` (public) |
+| Image digest | `sha256:6869547eb17ea3eb2c33a4a55d297a854c78278d9bb2157e21b2df5ef25e3579` |
+| Scoring code | `REPO_SHA=47f0535` |
+| Artifacts | Release `egus-e8-v1` |
 | Size | 1 vCPU, 2 GiB, `MAX_BATCH=1000` |
 | Scale | min 0, max 1 replica; scales to zero after 5 idle minutes |
+| Rollback | `egysl/shopsphere-predict:e7_v1`, digest `sha256:e70e7774b17bb673f681d896215f990f758362b7c6918d251244b946ff3b78bf`, `REPO_SHA=12234b2`, Release `egus-e7-v1` — kept on Docker Hub; switching back is a change of image tag in Azure |
 
-The digest is what pins the deployment: a tag can be pushed again, a digest cannot change. It is
-the same ID as the locally built and tested image, so the deployed image is the tested one.
+The digest is what pins the deployment: a tag can be pushed again, a digest cannot change.
 
 ### Why these settings
 
 - **1 vCPU / 2 GiB with `MAX_BATCH=1000`.** Measured memory: about 942 MB idle, peak 1,424 MB on a
   1,000-id batch, peak 2,472 MB on a 5,000-id batch. 2 GiB is safe only with the 1,000 cap, so the
-  cap is set both in Azure and as the image default.
+  cap is set both in Azure and as the image default. E8 needs the same: peak 1,439 MB on a
+  1,000-id batch against 1,442 MB for E7 measured the same way.
 - **Min 0, max 1 replica.** The Container Apps free grant is 180,000 vCPU-seconds and 360,000
   GiB-seconds a month, about 50 hours at this size. Scaling to zero means idle time costs nothing;
   max 1 caps what a traffic spike could spend. A US$5 budget alert is the backstop.
@@ -47,22 +50,25 @@ the same ID as the locally built and tested image, so the deployed image is the 
   scale to zero, environment variables) but not Azure Monitor logging, so the environment keeps
   no logs. The live log stream still works.
 
-### Verified 5 Dec 2026
+### Verified 23 Dec 2026 (`e8_v1`)
 
-Every row of the handover verification table passed against the live URL:
+Every check in [`DEPLOYMENT.md` §6](DEPLOYMENT.md#6-verification-checklist) passed against the live
+URL:
 
 | Check | Result |
 |---|---|
-| `GET /health` | ok, 25 models, 80,000 customers, `e7_v1`; startup 0.8 s |
-| `GET /score/33281` | 0.995062, rank 1, 0.7 s |
-| `GET /score/16` (no history) | 0.037538, rank 47613 — scored, not 404 |
+| `GET /health` | ok, 25 models, 80,000 customers, `e8_v1`; startup 0.9 s; first call 6.3 s from zero replicas |
+| `GET /score/33281` | 0.99441, rank 1, 0.7 s (0.994411 in a batch: float32 rounding, see §6) |
+| `GET /score/16` (no history) | 0.038468, rank 47252 — scored, not 404 |
 | Unknown id / non-integer id | 404 / 422 |
 | `POST /scores`, 1,001 ids | 413, confirming `MAX_BATCH=1000` is in effect |
-| `POST /scores`, 1,000 ids | 200 in 9.1 s, no restart (uptime kept rising) |
+| `POST /scores`, 1,000 ids | 200 in 10.0 s, no restart (uptime kept rising) |
 | `POST /scores`, known + unknown | unknown id returned in `not_found` |
-| `GET /contact-list?k=6709&fair=age` | 6,709 rows; <25 share 20.15% → 16.31%, 55+ 5.83% → 8.38% |
+| `GET /contact-list?k=6709&fair=age` | 6,709 rows; <25 share 20.0% → 16.3%, 55+ 5.9% → 8.4%; identical to `outputs/contact_list_e8_v1_k6709_age.csv`, row for row |
 | Bad `fair` / `/reasons` / `/` | 422 / 501 / redirect to `/docs` |
-| Live vs `outputs/scores_e7_v1.csv`, 1,000 customers | max difference 5.0e-7. The API rounds scores to 6 decimals, so this is rounding, not drift |
+| Live vs `outputs/scores_e8_v1.csv`, 1,000 customers | max difference 5.0e-7. The API rounds scores to 6 decimals, so this is rounding, not drift |
+
+`e7_v1` passed the same checks on 5 Dec (`/score/33281` 0.995062; parity max 5.0e-7).
 
 ## It runs the real model
 
@@ -87,19 +93,21 @@ evaluation use, so a deployed score is the number that was reported — not a re
 From the repo root, with the database (only needed to build the pack):
 
 ```bash
-python deploy/build_feature_pack.py --db shopsphere.db --bundle models/e7_v1 --out feature_pack
+python deploy/build_feature_pack.py --db shopsphere.db --bundle models/e8_v1 --out feature_pack
 PYTHONPATH=models/egus/src:deploy \
-  BUNDLE_DIR=models/e7_v1 PACK_DIR=feature_pack SCORES_CSV=outputs/scores_e7_v1.csv \
+  BUNDLE_DIR=models/e8_v1 PACK_DIR=feature_pack SCORES_CSV=outputs/scores_e8_v1.csv \
   uvicorn app.main:app --port 8000
 ```
 
 Building the pack is the only step that needs the database. After that the service never opens it.
+The pack builder reads the bundle's `duration_fix` setting, so the same command builds the right
+pack for `e7_v1` (off) or `e8_v1` (on).
 
 Or run the image, which needs nothing local (works the same in Windows Command Prompt):
 
 ```
-docker pull egysl/shopsphere-predict:e7_v1
-docker run --rm -p 7860:7860 egysl/shopsphere-predict:e7_v1
+docker pull egysl/shopsphere-predict:e8_v1
+docker run --rm -p 7860:7860 egysl/shopsphere-predict:e8_v1
 ```
 
 Then open http://localhost:7860/docs.
@@ -111,17 +119,22 @@ time, so there is one source of truth:
 
 | Build arg | What |
 |---|---|
-| `REPO_SHA` | **Required.** The commit whose `models/egus/src/shopsphere_dl` the image runs. Short or full SHA both work; the build stops with a clear message if the commit predates the deploy change |
-| `BUNDLE_URL` | `e7_v1.zip` — the 25 checkpoints |
-| `PACK_URL` | `feature_pack.zip` |
-| `SCORES_URL` | `scores_e7_v1.csv` |
+| `REPO_SHA` | **Required.** The commit whose `models/egus/src/shopsphere_dl` the image runs. Short or full SHA both work; the build stops with a clear message if the commit predates the deploy change or the A4 fix (PR #20) |
+| `BUNDLE_URL` | `e8_v1.zip` from Release `egus-e8-v1` — the 25 checkpoints. Must unpack to an `e8_v1/` folder; the build checks |
+| `PACK_URL` | `feature_pack.zip` from the same Release. Must unpack to `feature_pack/` |
+| `SCORES_URL` | `scores_e8_v1.csv` from the same Release |
+
+The defaults in the Dockerfile point at `egus-e8-v1`. The `e8_v1` image was built with:
 
 ```
-docker build --build-arg REPO_SHA=12234b2 -t shopsphere-predict:e7_v1 deploy
-docker run --rm -p 7860:7860 shopsphere-predict:e7_v1
-docker tag shopsphere-predict:e7_v1 egysl/shopsphere-predict:e7_v1
-docker push egysl/shopsphere-predict:e7_v1
+docker build --build-arg REPO_SHA=47f0535 -t shopsphere-predict:e8_v1 deploy
+docker run --rm -p 7860:7860 shopsphere-predict:e8_v1
+docker tag shopsphere-predict:e8_v1 egysl/shopsphere-predict:e8_v1
+docker push egysl/shopsphere-predict:e8_v1
 ```
+
+In Windows Command Prompt, type the real commit after `REPO_SHA=`; a `<placeholder>` is read as
+redirection and the command fails before Docker runs.
 
 Check `http://localhost:7860/health` before pushing. Azure Container Apps only runs `linux/amd64`
 images; Docker Desktop on an x86 PC builds that by default.
@@ -131,11 +144,13 @@ tag, save. That creates a new revision; the old one stops once the new one is he
 
 ## After a retrain
 
-The model changes at least twice before PR2 (Week 8, Week 13). Each time:
+The model changed from E7 to E8 on 23 Dec; any later version follows the same steps:
 
-1. Export the new bundle and publish it on a Release.
-2. Rebuild the feature pack — **the A4 fix changes the inputs, so a stale pack would serve the old
-   model's features to the new weights.**
+1. Export the new bundle and publish it on a Release. Zip each folder from its parent, so the zip
+   unpacks to one top folder (`e8_v1/`, `feature_pack/`).
+2. Rebuild the feature pack — **a change to the inputs, like the A4 fix, means a stale pack would
+   serve the old model's features to the new weights.** The pack records the bundle's
+   `duration_fix` setting, and the service refuses to start if the two disagree.
 3. Regenerate `outputs/scores_<version>.csv`.
 4. Build with the new `REPO_SHA` and the new Release URLs as build args, set `MODEL_VERSION` (in the
    Dockerfile or as an Azure environment variable), tag the image with the new version and push.
@@ -151,8 +166,12 @@ Every response carries `model_version` so a bump is visible to anything that cac
   here instead of quietly serving wrong numbers.
 - The event vocabulary is asserted against the bundle's manifest, because the embedding sizes
   depend on it — the same assertion `predict.score` has always made.
+- The pack's `duration_fix` setting must equal the bundle's (`check_pack_matches_bundle`). E8 reads
+  10 numbers per event where E7 read 9; a pack built with the other setting would otherwise start
+  and then fail every request, so the service stops at startup instead, with the reason.
 
-`deploy/test_service.py` holds 12 tests, including both parity checks.
+`deploy/test_service.py` holds 13 tests, including both parity checks and the pack/bundle check;
+all 13 pass with the E8 artifacts and with the E7 ones.
 
 ## Known limits
 
@@ -163,8 +182,12 @@ Every response carries `model_version` so a bump is visible to anything that cac
   available; there is no history to look back on after a failure. Log Analytics can be enabled on
   the Express environment if that is ever needed.
 - **Single-customer latency is under 1 s**, nearly all of it pandas work in building one row's
-  features, not the network. A 1,000-id batch takes about 9 s. Fine for a demo and for the
+  features, not the network. A 1,000-id batch takes 9–10 s. Fine for a demo and for the
   dashboard; it is not a high-throughput service. Bulk work should read the scores file.
+- **A scikit-learn `InconsistentVersionWarning` prints at startup.** E8's preprocessors were pickled
+  under scikit-learn 1.6.1 on Kaggle and the image pins 1.9.1. Checked: rescoring all 80,000
+  customers under 1.9.1 moved no score by more than 3e-8 and left the rank order identical
+  (`DEPLOYMENT.md` §7).
 - **`/reasons` returns 501** until Week 12. The Compliance agent needs it for the W9 audit log.
 - **Do not compute precision@k from the score table.** Scores for the 64,000 training customers are
   optimistically biased — 20 of the 25 models saw each of them. Only the 16,000 test customers are
