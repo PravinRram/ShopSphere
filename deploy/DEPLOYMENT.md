@@ -1,7 +1,8 @@
 # Deploying the scoring service — process, decisions and checks
 
-How the E7 scoring service got from the model bundle to a public URL, what was decided along the
-way and why, what went wrong and how it was fixed, and the checklist for every redeploy. For what
+How the scoring service got from the model bundle to a public URL — first as E7 (5 Dec 2026), then
+as E8 (23 Dec) — what was decided along the way and why, what went wrong and how it was fixed, and
+the checklist for every redeploy. For what
 the service is and how to run it, see [`README.md`](README.md); for the API contract, see
 [`docs/specs/scoring_interface.md`](../docs/specs/scoring_interface.md).
 
@@ -9,7 +10,7 @@ The target is the PR2 Deployment/Hosting A band: *"Model is deployed remotely wi
 (Guidebook, PR2 rubric, p.14).
 
 **Live:** https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontainerapps.io
-(`/docs` for the API page) — model `e7_v1`.
+(`/docs` for the API page) — model `e8_v1` since 23 Dec 2026 (`e7_v1` before that).
 
 ## 1. Using the model
 
@@ -27,7 +28,7 @@ BASE = "https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontai
 
 # one customer
 requests.get(f"{BASE}/score/33281", timeout=60).json()
-# {'customer_id': 33281, 'score': 0.995062, 'rank': 1, 'model_version': 'e7_v1'}
+# {'customer_id': 33281, 'score': 0.99441, 'rank': 1, 'model_version': 'e8_v1'}
 
 # up to 1,000 customers at once
 requests.post(f"{BASE}/scores", json={"customer_ids": [33281, 16, 1]}, timeout=120).json()
@@ -40,13 +41,14 @@ To try it without code, open `/docs` in a browser and use **Try it out** on any 
 
 ### B. Read the scores file
 
-`outputs/scores_e7_v1.csv` holds all 80,000 scores, with columns `customer_id`, `score` and `rank`:
+`outputs/scores_e8_v1.csv` holds all 80,000 scores, with columns `customer_id`, `score` and `rank`:
 the same numbers the API serves. The spec has the agents read this file by default, so their work
-never depends on the service being up. For tables and bulk work it is also faster.
+never depends on the service being up. For tables and bulk work it is also faster. The E7 file,
+`outputs/scores_e7_v1.csv`, stays in the repo so nothing built on it breaks.
 
 ```python
 import pandas as pd
-scores = pd.read_csv("outputs/scores_e7_v1.csv")
+scores = pd.read_csv("outputs/scores_e8_v1.csv")
 ```
 
 ### C. Run the model on your own machine
@@ -63,15 +65,17 @@ score table.
 2. Download the image (about 520 MB; only needed once per model version):
 
    ```
-   docker pull egysl/shopsphere-predict:e7_v1
+   docker pull egysl/shopsphere-predict:e8_v1
    ```
 
-3. Start it. `-e MAX_BATCH=1000` gives the same 1,000-id batch limit as the live service; the
-   `e7_v1` image was built before that became the default, so without it the local limit is 5,000:
+3. Start it. The `e8_v1` image has the same 1,000-id batch limit as the live service built in:
 
    ```
-   docker run --rm -p 7860:7860 -e MAX_BATCH=1000 egysl/shopsphere-predict:e7_v1
+   docker run --rm -p 7860:7860 egysl/shopsphere-predict:e8_v1
    ```
+
+   (The older `e7_v1` image predates that default; run it with `-e MAX_BATCH=1000`, or its local
+   limit is 5,000.)
 
    It is ready when the terminal prints a line starting `ready:`, about a second after it starts.
 4. Open http://localhost:7860/health — it should show `"status":"ok"` and `"models_loaded":25`.
@@ -90,8 +94,8 @@ that route needs the database to build the feature pack.
    after 5 idle minutes and has to start again. Use a timeout of at least 60 seconds, as above.
 2. **`/scores` takes at most 1,000 ids.** A larger request gets a 413 error. Split it into chunks,
    or read the scores file.
-3. **Store `model_version` with every score you keep.** It changes to `e8_v1` after the retrain,
-   and every response carries it, so old and new scores never get mixed up.
+3. **Store `model_version` with every score you keep.** It changed from `e7_v1` to `e8_v1` on
+   23 Dec, and every response carries it, so old and new scores never get mixed up.
 4. **Don't poll the live API.** Each call keeps the service awake for 5 minutes, so a dashboard that
    refreshes every few seconds would keep it running all day, use up the roughly 50 free hours a
    month, and then draw on the Azure credit that pays for it. Build tables from the scores file;
@@ -113,7 +117,9 @@ And two for specific agents:
 | 3 Dec | Merged into `main`: interface spec, `predict.py` change, service and Dockerfile (PR #13); build fix for short commit SHAs (PR #14); `/` redirects to `/docs` (PR #15) |
 | 5 Dec | Deployed to Azure Container Apps, Hugging Face having been dropped once Docker Spaces turned out to be paid; every verification check passed; deploy docs updated for Azure (PR #16) |
 | 22 Dec | Spec corrected to match the running service (PR #17); live service rechecked |
-| Next | E8 redeploy after the A4 data fix (§9) |
+| 23 Dec | A4 data fix merged behind a setting (PR #20); E8 trained on Kaggle and adopted, a tie with E7 (PR #21) |
+| 23 Dec | Deploy changes for E8 merged (PR #22, `47f0535`); Release `egus-e8-v1` published, with the bundle zip repacked (§7); image `e8_v1` built from `REPO_SHA=47f0535`, tested locally and pushed; Azure switched to `e8_v1`; every verification check passed (§6) |
+| Next | `/reasons` (Week 12) — §9 |
 
 ## 3. Decisions
 
@@ -131,13 +137,14 @@ Each decision records what else was considered and the evidence it rests on.
    database agree to 9.3e-10. This is right only because the snapshot is fixed; a live system with
    new customers would need a feature store.
 3. **Load the 25 models once, at startup.** Loading them per request was the whole 2.99 s cost of
-   scoring one customer. Startup takes 0.6 s (0.8 s on Azure).
+   scoring one customer. Startup takes 0.6 s (0.8 s on Azure for E7, 0.9 s for E8).
 4. **Precomputed table for ranks and contact lists; live inference for scores.** Scoring all 80,000
    customers takes about 12 minutes, too slow per request. `/contact-list` and the `rank` field read
-   `outputs/scores_e7_v1.csv`; `/score` and `/scores` run the models.
+   the model's scores file (now `outputs/scores_e8_v1.csv`); `/score` and `/scores` run the models.
 5. **Artifacts from the GitHub Release, code pinned by commit, dependencies pinned by version.**
-   Weights, pack and score table are pulled at build time from Release `egus-e7-v1`, never
-   committed. `REPO_SHA` fixes which `shopsphere_dl` code the image runs. Versions are pinned
+   Weights, pack and score table are pulled at build time from the model's Release (`egus-e7-v1`,
+   now `egus-e8-v1`), never committed. `REPO_SHA` fixes which `shopsphere_dl` code the image
+   runs. Versions are pinned
    because each fold's preprocessor is a pickled scikit-learn object, and unpickling across versions
    can change a score without raising an error.
 6. **Score customers with no history; answer "not yet" for reasons.** The 6,455 customers (8%) with
@@ -180,6 +187,25 @@ Each decision records what else was considered and the evidence it rests on.
     assessor see it work. Nothing returns all 80,000 rows in one call: `/scores` is capped at 1,000
     ids and `/contact-list` at k = 50,000.
 
+### Added for E8 (23 Dec)
+
+15. **Refuse to start on a feature pack built for a different bundle.** E8 reads 10 numbers per
+    event where E7 read 9, and treats the 1,484 capped session durations as missing. A pack built
+    with the other setting would start normally and then fail every request on the width check in
+    `predict.score` — on Azure, with no stored logs, that looks like a broken service. So
+    `build_feature_pack.py` takes the setting from the bundle's manifest and records it in the
+    pack's, and `check_pack_matches_bundle` stops the service at startup, once, with the reason.
+    Tested both ways in `test_service.py`.
+16. **Fail the build, not the startup, on a wrong input.** The Dockerfile stops with a reason if
+    `REPO_SHA` predates the A4 fix (PR #20) or a release zip does not unpack to one top folder
+    (`e8_v1/`, `feature_pack/`). Both mistakes would otherwise build a working-looking image that
+    dies when Azure starts it, where there are no stored logs to explain why (decision 12).
+17. **Same size and batch cap for E8.** Peak memory on a 1,000-id batch was 1,439 MB for E8 against
+    1,442 MB for E7, measured the same way, and the feature pack is 18.6 MB for both. So 1 vCPU /
+    2 GiB with `MAX_BATCH=1000` stays.
+18. **Keep `e7_v1` on Docker Hub as the rollback.** Going back is one change in Azure, the image tag,
+    with no rebuild. The E7 scores and contact-list files stay in `outputs/` for the same reason.
+
 ## 4. First-time setup on Azure (5 Dec)
 
 Recorded so the deployment can be rebuilt from scratch.
@@ -198,6 +224,11 @@ Image `egysl/shopsphere-predict:e7_v1`, digest
 `REPO_SHA=12234b2`. The digest equals the ID of the image built and tested locally, so the deployed
 image is the tested one.
 
+Since 23 Dec the container runs `egysl/shopsphere-predict:e8_v1`, digest
+`sha256:6869547eb17ea3eb2c33a4a55d297a854c78278d9bb2157e21b2df5ef25e3579`, built from
+`REPO_SHA=47f0535` and switched to by the steps in §5. Every other setting in the table is
+unchanged; the image itself now sets `MAX_BATCH=1000` as well.
+
 ## 5. Redeploying a new model version
 
 1. Follow [`README.md` → After a retrain](README.md#after-a-retrain), steps 1–4: publish the new
@@ -215,38 +246,55 @@ image is the tested one.
    spotted.
 6. Re-measure memory on a 1,000-id batch if the feature pack grew. The limit is 2 GiB.
 
+Two things learned on the E8 redeploy:
+
+- **Zip each release folder from its parent**, so `e8_v1.zip` unpacks to `e8_v1/` and
+  `feature_pack.zip` to `feature_pack/`. `shutil.make_archive(..., root_dir=<the folder>)` makes a
+  flat zip; the build now stops on one (decision 16).
+- **Give `docker build` the real commit, never a placeholder.** In Windows Command Prompt `<` and
+  `>` are redirection, so a pasted `<commit>` breaks the command before Docker sees it.
+
 Before a live demo, set min replicas to 1 an hour beforehand and back to 0 afterwards. A two-hour
 demo uses two of the roughly 50 free hours.
 
 ## 6. Verification checklist
 
-Run after every deploy. Expected values are for `e7_v1`.
+Run after every deploy. Expected values are for `e8_v1`, from `outputs/scores_e8_v1.csv` and
+`outputs/contact_list_e8_v1_k6709_age.csv`. Run from a browser on the live URL (the `/docs` page's
+console is enough: `fetch` on the same origin).
 
-| Check | Expected | 5 Dec result |
+| Check | Expected | 23 Dec result |
 |---|---|---|
-| `GET /health` | status ok, `models_loaded` 25, `customers` 80000, current `model_version` | ok, 25, 80000, `e7_v1`; startup 0.8 s |
-| `GET /score/33281` (top customer) | score ≈ 0.995062, rank 1 | 0.995062, rank 1 |
-| `GET /score/16` (no history) | scored, not 404: ≈ 0.037538, rank 47613 | 0.037538, rank 47613 |
+| `GET /health` | status ok, `models_loaded` 25, `customers` 80000, current `model_version` | ok, 25, 80000, `e8_v1`, no-history 6455; startup 0.9 s; first call 6.3 s from zero replicas |
+| `GET /score/33281` (top customer) | score 0.99441, rank 1 (0.994411 in a batch — see the notes) | 0.99441, rank 1 |
+| `GET /score/16` (no history) | scored, not 404: 0.038468, rank 47252 | 0.038468, rank 47252 |
 | `GET /score/999999` / `GET /score/abc` | 404 / 422 | 404 / 422 |
-| `POST /scores`, 1,001 ids | 413 — proves `MAX_BATCH=1000` is live (the code default is 5,000) | 413 |
-| `POST /scores`, exactly 1,000 ids | 200, and `/health` uptime still rising afterwards (no out-of-memory restart) | 200 in 9.1 s; uptime 30.6 → 41.9 s |
-| `POST /scores`, known ids + one unknown | known ids scored, unknown in `not_found` | as expected |
-| `GET /contact-list?k=6709&fair=age`, alpha 0 then 1 | 6,709 rows; age shares shift (<25 ≈ 20.2% → 16.3%, 55+ ≈ 5.8% → 8.4%); `unknown` group present | 20.15% → 16.31%, 5.83% → 8.38%; all six bands within 0.05 pt |
+| `POST /scores`, 1,001 ids | 413 — proves `MAX_BATCH=1000` is live (the code default is 5,000) | 413 "batch of 1001 exceeds the limit of 1000" |
+| `POST /scores`, exactly 1,000 ids | 200, and `/health` uptime still rising afterwards (no out-of-memory restart) | 200 in 10.0 s; uptime 51.8 → 62.1 s, startup unchanged |
+| `POST /scores`, known ids + one unknown | known ids scored, unknown in `not_found` | [33281, 16, 1] scored, `not_found` [999999] |
+| `GET /contact-list?k=6709&fair=age`, alpha 0 then 1 | 6,709 rows; age shares shift (<25 ≈ 20.0% → 16.3%, 55+ ≈ 5.9% → 8.4%); `unknown` group present; alpha 1 identical to the contact-list file | 20.0% → 16.3%, 5.9% → 8.4%, unknown 5.4%; alpha 0 equals `fair=none`; alpha 1 is the file's 6,709 customers in the file's order; 497 customers differ between alpha 0 and 1 |
 | `GET /contact-list?k=10&fair=bogus` | 422 | 422 |
 | `GET /reasons/33281` | 501 | 501 |
 | `GET /` | redirects to `/docs` | redirects |
-| Live scores vs the scores file, 1,000 customers | max difference < 1e-5 | max 5.0e-7 — the API rounds to 6 decimals |
+| Live scores vs the scores file, 1,000 customers (every 80th id) | max difference < 1e-5 | max 5.0e-7, mean 2.5e-7 — the API rounds to 6 decimals |
 
-Two notes on the evidence:
+Three notes on the evidence:
 
 - **The score difference is the parity evidence; rank agreement is not.** `/score` reads `rank` from
   the same table it would be compared with, so a rank check against that file cannot fail.
+- **A customer scored alone can differ from the file in the seventh decimal.** One customer runs
+  through the network with different tensor shapes from a batch, and float32 arithmetic rounds
+  differently: customer 33281 scores 0.99441046 alone and 0.99441063 in any batch (reproduced
+  outside Azure with the same bundle and pack). Rounded to 6 decimals that is 0.994410 against
+  0.994411. So compare batches with the file, and expect 0.99441 from `/score/33281`.
 - **Never compute precision@k from the scores file.** It averages all 25 models, and 20 of them saw
   each of the 64,000 training customers. The honest figures are the out-of-fold ones in
-  `models/egus/results/metrics.json`.
+  `models/egus/results/` (`compare_5fold_e8.csv`, and `metrics.json` for the team holdout).
 
-Spot checks since: 22 Dec, `/health` ok with `e7_v1` (6.4 s from a cold start) and `/score/33281`
-0.995062, rank 1.
+The same checks passed for `e7_v1` on 5 Dec: startup 0.8 s; `/score/33281` 0.995062, rank 1;
+`/score/16` 0.037538, rank 47613; 1,000 ids in 9.1 s with no restart; age shares
+20.15% → 16.31% (<25) and 5.83% → 8.38% (55+); parity max 5.0e-7. A spot check on 22 Dec found
+`e7_v1` still healthy (6.4 s from a cold start).
 
 ## 7. Problems hit and how they were fixed
 
@@ -261,6 +309,10 @@ Spot checks since: 22 Dec, `/health` ok with `e7_v1` (6.4 s from a cold start) a
 | Express described as "preview" in our first notes | Microsoft's documentation pages still carried an old preview banner | Checked the announcement: generally available since 23 Sep 2026 |
 | "0 rank mismatches" first reported as parity evidence | Rank comes from the same table | Dropped; only the score difference counts (§6) |
 | Spec disagreed with the running service | It listed a `model_version` column the scores file never had, a `built` field `/health` never returned, and no `fair=region` | Spec corrected (PR #17) |
+| E8's `e8_v1.zip` on the release unpacked flat | The Kaggle notebook zipped from inside the folder (`shutil.make_archive(..., root_dir=e8_v1)`); the Dockerfile expects an `e8_v1/` top folder, as `e7_v1.zip` has | Re-zipped with the folder, every file checked identical, and replaced on the release. The build now stops on a flat zip (decision 16) |
+| `docker build` failed at once on Windows | The command was pasted with a `<…>` placeholder still in it, which Command Prompt reads as redirection | Rerun with the real commit, `REPO_SHA=47f0535` (§5) |
+| `InconsistentVersionWarning` from scikit-learn at startup (E8) | E8's preprocessors were pickled under scikit-learn 1.6.1 on Kaggle; the image pins 1.9.1 | Checked rather than changed: all 80,000 customers rescored under 1.9.1 against Kaggle's scores, max difference 2.98e-8, mean 1.97e-9, rank order identical. The warning is expected and harmless for this bundle |
+| `/score/33281` gave 0.99441 where the scores file says 0.99441063 | Scoring one customer alone runs different tensor shapes from a batch, so float32 rounding differs by about 2e-7 | Not a fault. Reproduced outside Azure; §6 now expects 0.99441 from `/score` and checks parity on batches |
 
 ## 8. What we would not trust in production
 
@@ -277,12 +329,15 @@ Spot checks since: 22 Dec, `/health` ok with `e7_v1` (6.4 s from a cold start) a
   inputs computed at request time.
 - **The registry token can expire.** If it does, the next image pull fails. Check its expiry on Docker
   Hub before the Final.
+- **Pickled preprocessors tie a bundle to a scikit-learn version.** E8 was checked under 1.9.1
+  (§7); a bundle trained under another version needs the same rescoring check, because a version
+  mismatch is the one thing here that can change a score without an error.
 
 ## 9. Still open
 
-- **E8 redeploy.** The A4 fix (blank the 1,484 session durations the database caps at 4 hours, and
-  add a missing-value flag), retrain, and redeploy as `e8_v1` using §5.
-- At that rebuild, update the Hugging Face comment on `/` and the "GRU + MLP" docstring in
-  `app/main.py`, and the "Space page" docstring in `test_service.py`. They are left until then
-  because changing `main.py` means rebuilding the image.
 - `/reasons` (Week 12), needed by the Compliance agent's audit log.
+- Confirm the three agents read `outputs/scores_e8_v1.csv` and store `model_version` `e8_v1`
+  (§5 step 5).
+
+Done on 23 Dec: the E8 redeploy (A4 fix, retrain, `e8_v1` live), and the Hugging Face leftovers in
+`app/main.py` and `test_service.py` (PR #22).
