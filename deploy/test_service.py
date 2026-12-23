@@ -3,7 +3,7 @@
 Run with the artifacts in place:
 
     PYTHONPATH=models/egus/src:deploy \\
-      BUNDLE_DIR=models/e7_v1 PACK_DIR=feature_pack SCORES_CSV=outputs/scores_e7_v1.csv \\
+      BUNDLE_DIR=models/e8_v1 PACK_DIR=feature_pack SCORES_CSV=outputs/scores_e8_v1.csv \\
       pytest deploy/test_service.py -q
 
 Tests that need the database skip without SHOPSPHERE_DB, so this suite still runs in the
@@ -11,6 +11,7 @@ container, where there is no database by design.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -50,15 +51,18 @@ def client():
 def test_export_reproduces_the_recorded_out_of_fold_scores(pack):
     """The parity check that means something.
 
-    `results/holdout_E7.csv` holds OUT-OF-FOLD scores: each customer scored only by the fold
-    model that never saw them. The deployed bundle averages all 25 models, 20 of which trained
-    on that customer, so comparing the two gives a ~0.11 difference that looks like a defect and
-    is not one. The real check restricts the bundle to each customer's own fold.
+    `results/holdout_<run>.csv` (E7, E8, ...: the bundle's own run) holds OUT-OF-FOLD scores:
+    each customer scored only by the fold model that never saw them. The deployed bundle averages
+    all 25 models, 20 of which trained on that customer, so comparing the two gives a ~0.11
+    difference that looks like a defect and is not one. The real check restricts the bundle to
+    each customer's own fold.
     """
     from shopsphere_dl import predict
     rows, store, _ = pack
+    with open(os.path.join(BUNDLE, "manifest.json")) as f:
+        run = json.load(f)["run"]
     folds = pd.read_csv(os.path.join(EGUS, "folds.csv"))
-    holdout = pd.read_csv(os.path.join(EGUS, "results", "holdout_E7.csv"))
+    holdout = pd.read_csv(os.path.join(EGUS, "results", f"holdout_{run}.csv"))
     fold_col = next(c for c in folds.columns if c != "customer_id")
     merged = holdout.merge(folds, on="customer_id")
     assert len(merged) > 1000, "expected the holdout customers to carry a fold label"
@@ -73,6 +77,18 @@ def test_export_reproduces_the_recorded_out_of_fold_scores(pack):
         ref = merged.set_index("customer_id").loc[ids, "score_5seeds"].to_numpy()
         worst = max(worst, float(np.abs(got.score.to_numpy() - ref).max()))
     assert worst < 1e-3, f"own-fold scores drifted from the recorded out-of-fold scores: {worst:.2e}"
+
+
+@needs_artifacts
+def test_pack_was_built_for_this_bundle(pack):
+    """The service refuses to start on a pack whose duration setting differs from the bundle's."""
+    from app.main import check_pack_matches_bundle
+    _, store, meta = pack
+    check_pack_matches_bundle(meta, BUNDLE)                       # this pack: must pass
+    with pytest.raises(RuntimeError, match="duration_fix"):
+        check_pack_matches_bundle({**meta, "duration_fix": not meta.get("duration_fix", False)}, BUNDLE)
+    from shopsphere_dl.sequences import numeric_columns
+    assert store.numeric.shape[1] == len(numeric_columns(meta.get("duration_fix", False)))
 
 
 @needs_artifacts
@@ -181,7 +197,7 @@ def test_reasons_is_explicitly_not_implemented(client):
 @needs_artifacts
 @needs_scores
 def test_root_sends_visitors_to_the_api_page_not_a_404(client):
-    """The Space page embeds "/". A 404 there makes a working deployment look broken."""
+    """Opening the service's URL lands on "/". A 404 there makes a working deployment look broken."""
     r = client.get("/", follow_redirects=False)
     assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
     assert client.get("/docs").status_code == 200

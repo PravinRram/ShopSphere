@@ -13,7 +13,12 @@ Nothing is transformed or re-encoded on the way in: the arrays written here are 
 `EventStore.from_tables` produced. That is deliberate — the service must be able to claim it
 scores the same inputs as training, and a dtype change would weaken the claim for no real gain.
 
-    python deploy/build_feature_pack.py --db shopsphere.db --bundle models/e7_v1 --out feature_pack
+The pack is built for one bundle and takes its settings from that bundle's manifest: the extra
+feature groups, and `duration_fix` (audit A4, E8 onwards: the 1,484 capped session durations
+blank and flagged, so 10 numbers per event instead of 9). It records both in its own manifest,
+and the service refuses to start if they disagree with the bundle it is given.
+
+    python deploy/build_feature_pack.py --db shopsphere.db --bundle models/e8_v1 --out feature_pack
 """
 from __future__ import annotations
 
@@ -50,22 +55,24 @@ def main() -> None:
     with open(os.path.join(a.bundle, "manifest.json")) as f:
         manifest = json.load(f)
     extra = manifest["settings"].get("extra", "")
+    duration_fix = bool(manifest["settings"].get("duration_fix", False))   # absent before E8
 
     t0 = time.time()
     tables = load_tables(a.db)
-    store = EventStore.from_tables(tables)
+    store = EventStore.from_tables(tables, duration_fix=duration_fix)
     ids = customer_ids(a.db, "all")
-    rows = build(tables, SNAPSHOT, ids)
+    rows = build(tables, SNAPSHOT, ids, duration_fix=duration_fix)
     if extra:
         rows = add_extra(rows, load_extra(a.db), extra)
     rows["target"] = 0                      # placeholder column SnapshotRows expects
-    print(f"built {len(rows):,} rows and {len(store.day):,} events in {time.time() - t0:.0f}s", flush=True)
+    print(f"built {len(rows):,} rows and {len(store.day):,} events ({store.numeric.shape[1]} numbers each, "
+          f"duration_fix={duration_fix}) in {time.time() - t0:.0f}s", flush=True)
 
     # The pack must be a faithful subset-able copy: scoring a few customers from it has to give
     # the same inputs as asking the database for just those customers. Check that, do not assume it.
     if a.verify_sample:
         sample = ids[:: max(1, len(ids) // a.verify_sample)][: a.verify_sample]
-        direct = build(tables, SNAPSHOT, sample)
+        direct = build(tables, SNAPSHOT, sample, duration_fix=duration_fix)
         if extra:
             direct = add_extra(direct, load_extra(a.db), extra)
         left = rows[rows.customer_id.isin(sample)].sort_values("customer_id").reset_index(drop=True)
@@ -99,6 +106,7 @@ def main() -> None:
         "n_events": int(len(store.day)),
         "n_no_history": int(len(set(rows.customer_id) - set(store.customer_ids))),
         "extra": extra,
+        "duration_fix": duration_fix,
         "built_from_bundle": os.path.basename(os.path.abspath(a.bundle)),
         "sha256": {f: sha256(os.path.join(a.out, f)) for f in files},
         "bytes": {f: os.path.getsize(os.path.join(a.out, f)) for f in files},

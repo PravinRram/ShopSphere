@@ -4,8 +4,8 @@ The service's /contact-list endpoint is the canonical way to produce this; the c
 a convenience snapshot so the agents are not blocked when the service is down.
 
     PYTHONPATH=models/egus/src:deploy python deploy/make_contact_list.py \
-        --pack feature_pack --scores outputs/scores_e7_v1.csv --k 6709 --fair age \
-        --out outputs/contact_list_e7_v1_k6709_age.csv
+        --pack feature_pack --scores outputs/scores_e8_v1.csv --k 6709 --fair age \
+        --out outputs/contact_list_e8_v1_k6709_age.csv
 """
 from __future__ import annotations
 
