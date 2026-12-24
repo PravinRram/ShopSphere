@@ -75,7 +75,10 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
     either way, so a deployed score is the same number as a score from the command line.
 
     To score variants of a customer, pass their id once in `ids` and several rows with that id in
-    `rows`: one score comes back per row, in the order of `rows` within each customer.
+    `rows`: one score comes back per row, in the order of `rows` within each customer. Repeating
+    the id as well is refused. The ids must be real customers: the event store holds events by
+    customer id, so an invented id is scored as a customer with no history. This function cannot
+    tell the two apart (6,455 real customers have no events); whatif.check_customer can.
     """
     with open(os.path.join(bundle, "manifest.json")) as f:
         manifest = json.load(f)
@@ -99,6 +102,12 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
         indexed = rows.set_index("customer_id")
         absent = [c for c in ids if c not in indexed.index]
         assert not absent, f"{len(absent)} customers are not in the feature pack"
+        ids_index = pd.Index(ids)
+        several_rows = set(indexed.index[indexed.index.duplicated()])
+        clash = [c for c in ids_index[ids_index.duplicated()].unique() if c in several_rows]
+        if clash:                                  # .loc would return every row once per repeat: n x n rows
+            raise ValueError(f"customer {clash[0]} is repeated in ids and also has several rows: pass each "
+                             f"id once and put the variants in rows")
         rows = indexed.loc[list(ids)].reset_index()
     missing = set(ids) - set(rows.customer_id)
     assert not missing, f"{len(missing)} customers have no profile at the snapshot"
