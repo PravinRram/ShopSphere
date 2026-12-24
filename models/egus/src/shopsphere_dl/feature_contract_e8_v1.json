@@ -1,0 +1,582 @@
+{
+ "model_version": "e8_v1",
+ "snapshot": "2024-09-30",
+ "customers": 80000,
+ "rows_sha256": "ea35d10cc36512572712bb0a418b519a7afdf045f81ff70f62d85bf7653cb0cb",
+ "ranges": "lowest and highest value over all customers at the snapshot",
+ "features": [
+  {
+   "name": "age",
+   "position": 0,
+   "source": "profile",
+   "meaning": "Age in years; blank if unknown",
+   "type": "integer",
+   "min": 18,
+   "max": 78,
+   "blank_allowed": true,
+   "blank_customers": 4119
+  },
+  {
+   "name": "age_is_missing",
+   "position": 1,
+   "source": "profile",
+   "meaning": "1 if age is unknown",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "account_age_days",
+   "position": 2,
+   "source": "profile",
+   "meaning": "Days since signup",
+   "type": "integer",
+   "min": 30,
+   "max": 1003,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "total_orders",
+   "position": 3,
+   "source": "events",
+   "meaning": "Orders, all time",
+   "type": "integer",
+   "min": 0,
+   "max": 184,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "total_spend_usd",
+   "position": 4,
+   "source": "events",
+   "meaning": "Order value, all time (USD)",
+   "type": "number",
+   "min": 0.0,
+   "max": 34828.21,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "avg_order_value",
+   "position": 5,
+   "source": "events",
+   "meaning": "Mean order value (USD); 0 if no orders",
+   "type": "number",
+   "min": 0.0,
+   "max": 2275.83,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "max_order_value",
+   "position": 6,
+   "source": "events",
+   "meaning": "Largest order (USD); 0 if no orders",
+   "type": "number",
+   "min": 0.0,
+   "max": 2697.42,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "total_items_bought",
+   "position": 7,
+   "source": "events",
+   "meaning": "Items bought, all time",
+   "type": "integer",
+   "min": 0,
+   "max": 387,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "discounted_orders_count",
+   "position": 8,
+   "source": "events",
+   "meaning": "Orders with a discount",
+   "type": "integer",
+   "min": 0,
+   "max": 64,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "high_value_orders_count",
+   "position": 9,
+   "source": "events",
+   "meaning": "Orders above $250",
+   "type": "integer",
+   "min": 0,
+   "max": 52,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "orders_last_30d",
+   "position": 10,
+   "source": "events",
+   "meaning": "Orders in the last 30 days",
+   "type": "integer",
+   "min": 0,
+   "max": 11,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "orders_last_90d",
+   "position": 11,
+   "source": "events",
+   "meaning": "Orders in the last 90 days",
+   "type": "integer",
+   "min": 0,
+   "max": 31,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "recency_days",
+   "position": 12,
+   "source": "events",
+   "meaning": "Days since the last order; blank if none",
+   "type": "integer",
+   "min": 0,
+   "max": 1003,
+   "blank_allowed": true,
+   "blank_customers": 30783
+  },
+  {
+   "name": "total_sessions",
+   "position": 13,
+   "source": "events",
+   "meaning": "Site visits, all time",
+   "type": "integer",
+   "min": 0,
+   "max": 528,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "total_pages_viewed",
+   "position": 14,
+   "source": "events",
+   "meaning": "Pages viewed, all time (visits with a known count)",
+   "type": "integer",
+   "min": 0,
+   "max": 4068,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "sessions_pages_missing",
+   "position": 15,
+   "source": "events",
+   "meaning": "Visits whose page count is unknown",
+   "type": "integer",
+   "min": 0,
+   "max": 29,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "total_cart_additions",
+   "position": 16,
+   "source": "events",
+   "meaning": "Cart additions, all time",
+   "type": "integer",
+   "min": 0,
+   "max": 598,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "total_bounced_sessions",
+   "position": 17,
+   "source": "events",
+   "meaning": "Visits that bounced",
+   "type": "integer",
+   "min": 0,
+   "max": 6,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "avg_session_duration_s",
+   "position": 18,
+   "source": "events",
+   "meaning": "Mean visit length (seconds); blank if none is known",
+   "type": "number",
+   "min": 25.9,
+   "max": 3658.5,
+   "blank_allowed": true,
+   "blank_customers": 6460
+  },
+  {
+   "name": "sessions_last_30d",
+   "position": 19,
+   "source": "events",
+   "meaning": "Visits in the last 30 days",
+   "type": "integer",
+   "min": 0,
+   "max": 43,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "sessions_last_90d",
+   "position": 20,
+   "source": "events",
+   "meaning": "Visits in the last 90 days",
+   "type": "integer",
+   "min": 0,
+   "max": 94,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "days_since_last_session",
+   "position": 21,
+   "source": "events",
+   "meaning": "Days since the last visit; blank if none",
+   "type": "integer",
+   "min": 0,
+   "max": 1003,
+   "blank_allowed": true,
+   "blank_customers": 6455
+  },
+  {
+   "name": "total_deliveries",
+   "position": 22,
+   "source": "deliveries",
+   "meaning": "Deliveries, all time; always equal to total_orders",
+   "type": "integer",
+   "min": 0,
+   "max": 184,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "late_deliveries_count",
+   "position": 23,
+   "source": "deliveries",
+   "meaning": "Deliveries 1+ day after the promised date",
+   "type": "integer",
+   "min": 0,
+   "max": 49,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "lost_packages_count",
+   "position": 24,
+   "source": "deliveries",
+   "meaning": "Parcels known to be lost",
+   "type": "integer",
+   "min": 0,
+   "max": 5,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "avg_delay_days",
+   "position": 25,
+   "source": "deliveries",
+   "meaning": "Mean delivery delay (days); blank if none is known",
+   "type": "number",
+   "min": 0.0,
+   "max": 8.0,
+   "blank_allowed": true,
+   "blank_customers": 31160
+  },
+  {
+   "name": "total_support_tickets",
+   "position": 26,
+   "source": "tickets",
+   "meaning": "Support tickets, all time",
+   "type": "integer",
+   "min": 0,
+   "max": 12,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "open_tickets_count",
+   "position": 27,
+   "source": "tickets",
+   "meaning": "Tickets open on 30 Sep 2024",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "high_priority_open_tickets",
+   "position": 28,
+   "source": "tickets",
+   "meaning": "Open tickets with High priority",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "avg_csat_score",
+   "position": 29,
+   "source": "tickets",
+   "meaning": "Mean satisfaction score (1-5); blank if never rated",
+   "type": "number",
+   "min": 1.0,
+   "max": 5.0,
+   "blank_allowed": true,
+   "blank_customers": 68504
+  },
+  {
+   "name": "retention_contacts_count",
+   "position": 30,
+   "source": "retention",
+   "meaning": "Retention contacts received, Jul-Sep 2024",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "retention_redeemed_count",
+   "position": 31,
+   "source": "retention",
+   "meaning": "Of those, offers redeemed (contacts up to 16 Sep)",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "retention_purchased_count",
+   "position": 32,
+   "source": "retention",
+   "meaning": "Of those, followed by a purchase within 14 days (contacts up to 16 Sep)",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "discount_order_ratio",
+   "position": 33,
+   "source": "events",
+   "meaning": "discounted_orders_count / total_orders; 0 if no orders",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "bounce_rate",
+   "position": 34,
+   "source": "events",
+   "meaning": "total_bounced_sessions / total_sessions; 0 if no visits",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "cart_abandonment_ratio",
+   "position": 35,
+   "source": "events",
+   "meaning": "1 - total_orders / total_cart_additions, kept within 0-1; 0 if no cart additions",
+   "type": "number",
+   "min": 0.0,
+   "max": 1.0,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "is_inactive_90d",
+   "position": 36,
+   "source": "events",
+   "meaning": "1 if no order and no visit in the last 90 days",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "loyalty_score",
+   "position": 37,
+   "source": "crm",
+   "meaning": "CRM engagement index (0-1), as at 30 Sep 2024",
+   "type": "number",
+   "min": 0.009,
+   "max": 0.961,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "email_open_rate",
+   "position": 38,
+   "source": "crm",
+   "meaning": "Share of emails opened; blank if unknown",
+   "type": "number",
+   "min": 1.266263915185036e-05,
+   "max": 0.977283188815634,
+   "blank_allowed": true,
+   "blank_customers": 14559
+  },
+  {
+   "name": "email_open_rate_is_missing",
+   "position": 39,
+   "source": "crm",
+   "meaning": "1 if email_open_rate is unknown",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "avg_review_score",
+   "position": 40,
+   "source": "crm",
+   "meaning": "Mean product review score (1-5)",
+   "type": "number",
+   "min": 1.51,
+   "max": 5.0,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "email_opt_in",
+   "position": 41,
+   "source": "preferences",
+   "meaning": "1 if the customer accepts email",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "sms_opt_in",
+   "position": 42,
+   "source": "preferences",
+   "meaning": "1 if the customer accepts SMS",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "do_not_contact",
+   "position": 43,
+   "source": "preferences",
+   "meaning": "1 if the customer must not be contacted",
+   "type": "integer",
+   "min": 0,
+   "max": 1,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "average_income",
+   "position": 44,
+   "source": "region",
+   "meaning": "Average income in the customer's region",
+   "type": "number",
+   "min": 10703.823438653832,
+   "max": 77784.17276763407,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "urban_ratio",
+   "position": 45,
+   "source": "region",
+   "meaning": "Urban share of the region",
+   "type": "number",
+   "min": 0.3032900295000421,
+   "max": 0.9406727951718904,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "internet_penetration",
+   "position": 46,
+   "source": "region",
+   "meaning": "Internet access in the region",
+   "type": "number",
+   "min": 0.5075737420991451,
+   "max": 0.985126386551089,
+   "blank_allowed": false,
+   "blank_customers": 0
+  },
+  {
+   "name": "country_code",
+   "position": 47,
+   "source": "profile",
+   "meaning": "Country",
+   "type": "category",
+   "categories": [
+    "DE",
+    "FR",
+    "IN",
+    "UK",
+    "US"
+   ],
+   "blank_allowed": false
+  },
+  {
+   "name": "customer_tier",
+   "position": 48,
+   "source": "events",
+   "meaning": "Tier recomputed from order value in the 12 months to 30 Sep 2024. For offer eligibility use customers.customer_tier instead",
+   "type": "category",
+   "categories": [
+    "Bronze",
+    "Gold",
+    "Platinum",
+    "Silver"
+   ],
+   "blank_allowed": false
+  },
+  {
+   "name": "preferred_channel",
+   "position": 49,
+   "source": "preferences",
+   "meaning": "Channel the customer prefers",
+   "type": "category",
+   "categories": [
+    "app_push",
+    "email",
+    "sms",
+    "whatsapp"
+   ],
+   "blank_allowed": false
+  },
+  {
+   "name": "region_tier",
+   "position": 50,
+   "source": "region",
+   "meaning": "Region tier",
+   "type": "category",
+   "categories": [
+    "Tier1",
+    "Tier2",
+    "Tier3"
+   ],
+   "blank_allowed": false
+  }
+ ]
+}

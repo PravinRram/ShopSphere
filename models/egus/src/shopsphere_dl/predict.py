@@ -73,6 +73,12 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
     static feature rows from a prebuilt feature pack instead of reading the database, and the
     models from `load_models` instead of reloading them per call. The scoring loop is identical
     either way, so a deployed score is the same number as a score from the command line.
+
+    To score variants of a customer, pass their id once in `ids` and several rows with that id in
+    `rows`: one score comes back per row, in the order of `rows` within each customer. Repeating
+    the id as well is refused. The ids must be real customers: the event store holds events by
+    customer id, so an invented id is scored as a customer with no history. This function cannot
+    tell the two apart (6,455 real customers have no events); whatif.check_customer can.
     """
     with open(os.path.join(bundle, "manifest.json")) as f:
         manifest = json.load(f)
@@ -96,6 +102,12 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
         indexed = rows.set_index("customer_id")
         absent = [c for c in ids if c not in indexed.index]
         assert not absent, f"{len(absent)} customers are not in the feature pack"
+        ids_index = pd.Index(ids)
+        several_rows = set(indexed.index[indexed.index.duplicated()])
+        clash = [c for c in ids_index[ids_index.duplicated()].unique() if c in several_rows]
+        if clash:                                  # .loc would return every row once per repeat: n x n rows
+            raise ValueError(f"customer {clash[0]} is repeated in ids and also has several rows: pass each "
+                             f"id once and put the variants in rows")
         rows = indexed.loc[list(ids)].reset_index()
     missing = set(ids) - set(rows.customer_id)
     assert not missing, f"{len(missing)} customers have no profile at the snapshot"
@@ -103,10 +115,15 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
 
     if models is None:
         models = load_models(bundle, store.vocab, max_models)
-    # The event windows do not depend on the model, so they are cut once and reused by every
-    # model; only the static features differ (each fold has its own fitted preprocessor).
-    seq = SnapshotRows(rows, models[0]["prep"], store,
-                       manifest["settings"]["n_events"]).collate(np.arange(len(rows)))
+    # A row's events depend only on its customer and cutoff, not on the model or the profile
+    # columns. So each distinct (customer, cutoff) is cut out once, encoded once per model, and
+    # reused by every row that shares it. `which` maps each row to its event sequence. Sequences
+    # keep their first-seen order, so a batch with no repeats goes through the network in exactly
+    # the same slices as it would row by row.
+    which = rows.groupby(["customer_id", "cutoff"], sort=False).ngroup().to_numpy(copy=True)
+    first = np.unique(which, return_index=True)[1]
+    seq = SnapshotRows(rows.iloc[first], models[0]["prep"], store,
+                       manifest["settings"]["n_events"]).collate(np.arange(len(first)))
     t_data = time.time() - t0
     probs = []
     t1 = time.time()
@@ -114,10 +131,17 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
         num, cat = m["prep"].transform(rows)
         logits = []
         with torch.no_grad():
+            summary = None
+            if m["net"].use_sequence:
+                summary = torch.cat([
+                    m["net"].encode_events({k: seq[k][i:i + batch_size]
+                                            for k in ("seq_num", "seq_cat", "seq_time", "seq_len")})
+                    for i in range(0, len(first), batch_size)])
             for i in range(0, len(rows), batch_size):
                 sl = slice(i, i + batch_size)
-                b = {"static_num": torch.from_numpy(num[sl]), "static_cat": torch.from_numpy(cat[sl]),
-                     **{k: seq[k][sl] for k in ("seq_num", "seq_cat", "seq_time", "seq_len")}}
+                b = {"static_num": torch.from_numpy(num[sl]), "static_cat": torch.from_numpy(cat[sl])}
+                if summary is not None:
+                    b["seq_summary"] = summary[torch.from_numpy(which[sl])]
                 logits.append(m["net"](b).numpy())
         logits = np.concatenate(logits)
         probs.append(1 / (1 + np.exp(-logits / m["temperature"])))
