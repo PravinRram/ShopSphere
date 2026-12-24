@@ -94,12 +94,15 @@ From the repo root, with the database (only needed to build the pack):
 
 ```bash
 python deploy/build_feature_pack.py --db shopsphere.db --bundle models/e8_v1 --out feature_pack
+python deploy/build_customer_tiers.py --db shopsphere.db --out customer_tier.csv
 PYTHONPATH=models/egus/src:deploy \
   BUNDLE_DIR=models/e8_v1 PACK_DIR=feature_pack SCORES_CSV=outputs/scores_e8_v1.csv \
+  TIERS_CSV=customer_tier.csv \
   uvicorn app.main:app --port 8000
 ```
 
-Building the pack is the only step that needs the database. After that the service never opens it.
+(`PYTHONPATH=models/egus/src` for the first two as well.) Building the pack and the tier file are the
+only steps that need the database; both can be downloaded from the Release instead. After that the service never opens it.
 The pack builder reads the bundle's `duration_fix` setting, so the same command builds the right
 pack for `e7_v1` (off) or `e8_v1` (on).
 
@@ -119,10 +122,11 @@ time, so there is one source of truth:
 
 | Build arg | What |
 |---|---|
-| `REPO_SHA` | **Required.** The commit whose `models/egus/src/shopsphere_dl` the image runs. Short or full SHA both work; the build stops with a clear message if the commit predates the deploy change or the A4 fix (PR #20) |
+| `REPO_SHA` | **Required.** The commit whose `models/egus/src/shopsphere_dl` the image runs. Short or full SHA both work; the build stops with a clear message if the commit predates the deploy change, the A4 fix (PR #20) or what-if scoring (PR #24) |
 | `BUNDLE_URL` | `e8_v1.zip` from Release `egus-e8-v1` — the 25 checkpoints. Must unpack to an `e8_v1/` folder; the build checks |
 | `PACK_URL` | `feature_pack.zip` from the same Release. Must unpack to `feature_pack/` |
 | `SCORES_URL` | `scores_e8_v1.csv` from the same Release |
+| `TIERS_URL` | `customer_tier.csv` from the same Release: official loyalty tiers, for `/uplift`. Needed from service 1.1.0 |
 
 The defaults in the Dockerfile point at `egus-e8-v1`. The `e8_v1` image was built with:
 
@@ -164,14 +168,16 @@ Every response carries `model_version` so a bump is visible to anything that cac
 
 - Every feature-pack file is re-hashed against `manifest.json`. A mismatched artifact fails loudly
   here instead of quietly serving wrong numbers.
+- `customer_tier.csv` is hashed against the value pinned in `app/pack.py`.
 - The event vocabulary is asserted against the bundle's manifest, because the embedding sizes
   depend on it — the same assertion `predict.score` has always made.
 - The pack's `duration_fix` setting must equal the bundle's (`check_pack_matches_bundle`). E8 reads
   10 numbers per event where E7 read 9; a pack built with the other setting would otherwise start
   and then fail every request, so the service stops at startup instead, with the reason.
 
-`deploy/test_service.py` holds 13 tests, including both parity checks and the pack/bundle check;
-all 13 pass with the E8 artifacts and with the E7 ones.
+`deploy/test_service.py` holds 43 tests, including both parity checks, the pack/bundle check and the
+scoring lock. The commands and settings to run all of them:
+[`models/egus/README.md` §3b](../models/egus/README.md#3b-running-every-test).
 
 ## Known limits
 
@@ -188,7 +194,8 @@ all 13 pass with the E8 artifacts and with the E7 ones.
   under scikit-learn 1.6.1 on Kaggle and the image pins 1.9.1. Checked: rescoring all 80,000
   customers under 1.9.1 moved no score by more than 3e-8 and left the rank order identical
   (`DEPLOYMENT.md` §7).
-- **`/reasons` returns 501** until Week 12. The Compliance agent needs it for the W9 audit log.
+- **`/reasons` returns 501.** W2 explanations are made by the AI pair, not by this service.
+- **`/uplift` returns random numbers**, marked as a dummy, until the W3 model exists.
 - **Do not compute precision@k from the score table.** Scores for the 64,000 training customers are
   optimistically biased — 20 of the 25 models saw each of them. Only the 16,000 test customers are
   clean. The honest figures are the out-of-fold ones in `models/egus/results/metrics.json`.

@@ -206,6 +206,47 @@ Each decision records what else was considered and the evidence it rests on.
 18. **Keep `e7_v1` on Docker Hub as the rollback.** Going back is one change in Azure, the image tag,
     with no rebuild. The E7 scores and contact-list files stay in `outputs/` for the same reason.
 
+### Added for the model's inputs and outputs, service 1.1.0 (25 Dec)
+
+Measured on the real server (uvicorn, real HTTP requests) held to one CPU, outside Azure. It idles at
+about 1,000 MB there, against about 942 MB in the container; the limit is 2,048 MB.
+
+19. **One request scores at a time, 256 customers per batch.** The 1,000-id cap protects against one
+    big request, not two at once, and nothing stopped two. On the code behind `e8_v1`, two `/scores`
+    requests of 1,000 copies of the longest-history customer (5669, 694 events) peaked at
+    **2,342 MB**, over the limit. Three changes, each measured:
+
+    | Two requests at once | Peak |
+    |---|---|
+    | `e8_v1` as live, 1,000 copies of 5669 | 2,342 MB |
+    | `e8_v1` as live, 1,000 different customers with 128+ events | 2,253 MB |
+    | Events encoded once per customer (PR #24): copies / different customers | 1,037 / 2,251 MB |
+    | The same with a lock only, different customers | about 1,900 MB |
+    | The same with `batch_size=256` only, different customers | 1,449 MB |
+    | **1.1.0, lock and 256: copies / different customers** | **1,020 / 1,214 MB** |
+
+    The highest peak seen on 1.1.0 was 1,227 MB, with four such requests at once. The lock alone
+    would have left about 150 MB. The batch size does not change the scores: over all 80,000
+    customers the largest difference from `outputs/scores_e8_v1.csv` is 2.1e-7 (mean 2.0e-9) with
+    identical ranks, and own-fold parity is unchanged at 1.74e-4.
+20. **Wait at most 30 seconds, and never in a worker thread.** A request that has waited 30 s gets a
+    503 that says the service is busy and to retry. A full batch of long histories took 14 s, so
+    the fourth in a row gets the 503. The wait is on the event loop because there are only 40 worker
+    threads: with 60 requests waiting inside them, every endpoint that needs a thread would hang.
+    `/health` and `/docs` answered within 0.2 s throughout. Tested in `test_service.py`, and the
+    tests fail if the lock is removed or moved into the threads.
+21. **Official tiers travel as their own file, pinned by hash.** Offer eligibility needs
+    `customers.customer_tier`; the feature pack's tier is recomputed from spend and is higher for 61
+    customers. `customer_tier.csv` is an asset on Release `egus-e8-v1`, written by
+    `build_customer_tiers.py`, and the service refuses to start on any other file. Its sha256 is in
+    `app/pack.py`, not in the pack's manifest, because changing the released pack would break the
+    `e8_v1` build.
+22. **`/uplift` serves a labelled dummy, built at startup.** The W3 model does not exist yet and the
+    optimiser needs something to build against. Every row says `is_dummy` 1 and `uplift_dummy_v0`.
+    Building it takes about 0.4 s, so no 9 MB file is stored anywhere.
+23. **`service_version` next to `model_version`.** The endpoints changed and the model did not, so
+    `model_version` stays `e8_v1` and scores cached from `e8_v1` stay valid.
+
 ## 4. First-time setup on Azure (5 Dec)
 
 Recorded so the deployment can be rebuilt from scratch.
@@ -277,6 +318,19 @@ console is enough: `fetch` on the same origin).
 | `GET /reasons/33281` | 501 | 501 |
 | `GET /` | redirects to `/docs` | redirects |
 | Live scores vs the scores file, 1,000 customers (every 80th id) | max difference < 1e-5 | max 5.0e-7, mean 2.5e-7 — the API rounds to 6 decimals |
+
+**From service 1.1.0** (image `e8_v1-limbs1`), as well as everything above, except that `/reasons`
+now names the AI pair in its message:
+
+| Check | Expected |
+|---|---|
+| `GET /health` | `service_version` 1.1.0, `model_version` still `e8_v1` |
+| `POST /whatif`, customer 33281, changes `[{}, {"loyalty_score": 0.5}]` | baseline 0.994411, second score 0.993565, `real_scenario` true |
+| `POST /whatif`, customer 16, change `{"age": -5}` | 422, "outside 18 to 78" |
+| `POST /whatif`, customer 900001 / 201 variants | 404 / 413 |
+| `GET /features` | 51 features |
+| `GET /uplift/3098` | Bronze, 7 offers, all `is_dummy` 1, `OFF-V15` not eligible (the pack's tier would allow it) |
+| Two `POST /scores` of 1,000 ids at once, `/health` meanwhile | both 200, `/health` answers at once, uptime still rising afterwards (no restart) |
 
 Three notes on the evidence:
 
