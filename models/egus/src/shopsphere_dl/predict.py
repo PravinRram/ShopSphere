@@ -73,6 +73,9 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
     static feature rows from a prebuilt feature pack instead of reading the database, and the
     models from `load_models` instead of reloading them per call. The scoring loop is identical
     either way, so a deployed score is the same number as a score from the command line.
+
+    To score variants of a customer, pass their id once in `ids` and several rows with that id in
+    `rows`: one score comes back per row, in the order of `rows` within each customer.
     """
     with open(os.path.join(bundle, "manifest.json")) as f:
         manifest = json.load(f)
@@ -103,10 +106,15 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
 
     if models is None:
         models = load_models(bundle, store.vocab, max_models)
-    # The event windows do not depend on the model, so they are cut once and reused by every
-    # model; only the static features differ (each fold has its own fitted preprocessor).
-    seq = SnapshotRows(rows, models[0]["prep"], store,
-                       manifest["settings"]["n_events"]).collate(np.arange(len(rows)))
+    # A row's events depend only on its customer and cutoff, not on the model or the profile
+    # columns. So each distinct (customer, cutoff) is cut out once, encoded once per model, and
+    # reused by every row that shares it. `which` maps each row to its event sequence. Sequences
+    # keep their first-seen order, so a batch with no repeats goes through the network in exactly
+    # the same slices as it would row by row.
+    which = rows.groupby(["customer_id", "cutoff"], sort=False).ngroup().to_numpy(copy=True)
+    first = np.unique(which, return_index=True)[1]
+    seq = SnapshotRows(rows.iloc[first], models[0]["prep"], store,
+                       manifest["settings"]["n_events"]).collate(np.arange(len(first)))
     t_data = time.time() - t0
     probs = []
     t1 = time.time()
@@ -114,10 +122,17 @@ def score(bundle: str, db: str, ids, tables=None, store=None, verbose=True, max_
         num, cat = m["prep"].transform(rows)
         logits = []
         with torch.no_grad():
+            summary = None
+            if m["net"].use_sequence:
+                summary = torch.cat([
+                    m["net"].encode_events({k: seq[k][i:i + batch_size]
+                                            for k in ("seq_num", "seq_cat", "seq_time", "seq_len")})
+                    for i in range(0, len(first), batch_size)])
             for i in range(0, len(rows), batch_size):
                 sl = slice(i, i + batch_size)
-                b = {"static_num": torch.from_numpy(num[sl]), "static_cat": torch.from_numpy(cat[sl]),
-                     **{k: seq[k][sl] for k in ("seq_num", "seq_cat", "seq_time", "seq_len")}}
+                b = {"static_num": torch.from_numpy(num[sl]), "static_cat": torch.from_numpy(cat[sl])}
+                if summary is not None:
+                    b["seq_summary"] = summary[torch.from_numpy(which[sl])]
                 logits.append(m["net"](b).numpy())
         logits = np.concatenate(logits)
         probs.append(1 / (1 + np.exp(-logits / m["temperature"])))

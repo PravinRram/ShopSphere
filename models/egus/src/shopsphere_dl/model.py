@@ -91,10 +91,18 @@ class TwoBranchNet(nn.Module):
         self.head = nn.Sequential(nn.Linear(d, 128), nn.ReLU(), nn.Dropout(dropout),
                                   nn.Linear(128, 64), nn.ReLU(), nn.Linear(64, 1))     # no sigmoid: BCEWithLogitsLoss
 
+    def encode_events(self, batch):
+        """The GRU branch on its own: one summary per event sequence, [B, sequence.out_dim].
+
+        Scoring many rows of one customer (what-if variants) runs this once and hands the result
+        to `forward` as batch["seq_summary"], because the events are the same in every row.
+        """
+        return self.sequence(batch["seq_num"], batch["seq_cat"], batch["seq_time"], batch["seq_len"])
+
     def forward(self, batch):
         parts = []
         if self.use_static:
             parts.append(self.static(batch["static_num"], batch["static_cat"]))
         if self.use_sequence:
-            parts.append(self.sequence(batch["seq_num"], batch["seq_cat"], batch["seq_time"], batch["seq_len"]))
+            parts.append(batch["seq_summary"] if "seq_summary" in batch else self.encode_events(batch))
         return self.head(torch.cat(parts, dim=1)).squeeze(-1)
