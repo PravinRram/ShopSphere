@@ -21,7 +21,7 @@
 | Comparisons, significance tests, fairness | [`results/`](results/): `compare_*`, `bootstrap_*` (incl. `bootstrap_e7_vs_03.csv`; `bootstrap_e8.csv` is E8 against E7), `bias_e7.csv`, `bias_e8.csv`, `confusion_matrix_e7_seed1.png` |
 | Shared split files | [`folds.csv`](folds.csv) (5 customer folds), [`holdout_8020_ids.csv`](holdout_8020_ids.csv) (team holdout) |
 | Test-set predictions | [`results/test_E8.csv`](results/test_E8.csv) (current), [`results/test_E7.csv`](results/test_E7.csv) (PR1) |
-| Tests | [`tests/`](tests/): 68. All pass with the `e7_v1` or `e8_v1` weights (`SHOPSPHERE_BUNDLE`) and `SHOPSPHERE_OOF_DIR=results`; without the weights the 3 in `test_predict.py` are skipped |
+| Tests | [`tests/`](tests/): 121 (68 up to E8, 53 for the what-if and uplift hand-over). All pass with the `e8_v1` weights (`SHOPSPHERE_BUNDLE`), `SHOPSPHERE_OOF_DIR=results`, and the unpacked release zips (`BUNDLE_DIR`, `PACK_DIR`); tests whose files are missing are skipped |
 | Trained weights | GitHub Releases `egus-e8-v1` (current) and `egus-e7-v1` (links in section 5) |
 | PR1 slides and charts | [`docs/slides/egus/`](../../docs/slides/egus/) |
 | AI Use Log | [`docs/ai_use_logs/egus.md`](../../docs/ai_use_logs/egus.md) |
@@ -190,6 +190,9 @@ ranked list: the top 6,709 each week, shared fairly by age, go to the Targeting 
 | `evaluate.py` | Shared metrics (ROC-AUC, PR-AUC, precision@k, ECE) and the paired bootstrap |
 | `export.py`, `predict.py` | Package the 25 models and score customers |
 | `fairness.py` | Equal-opportunity allocation for the contact list |
+| `contract.py` | Generates and applies the feature contract: the 51 profile features, their types, ranges and the rules between them |
+| `whatif.py` | Scores a customer with changed profile values (for SHAP and DiCE), through `predict.score` |
+| `uplift.py` | Columns and rules of the W3 uplift table, and a dummy of random numbers that follows them |
 
 ## 8. Notes
 - `shopsphere.db` stores **both** `session_duration` (raw, max 89,948 s) and `session_duration_capped`,
