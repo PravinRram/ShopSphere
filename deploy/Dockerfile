@@ -12,6 +12,7 @@ ARG REPO_SHA
 ARG BUNDLE_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e8-v1/e8_v1.zip
 ARG PACK_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e8-v1/feature_pack.zip
 ARG SCORES_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e8-v1/scores_e8_v1.csv
+ARG TIERS_URL=https://github.com/PravinRram/ShopSphere/releases/download/egus-e8-v1/customer_tier.csv
 
 WORKDIR /app
 
@@ -44,6 +45,9 @@ RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl.predic
 RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl.sequences import numeric_columns" \
  || (echo "REPO_SHA=$REPO_SHA predates the A4 duration fix (PR #20), which an e8_v1 bundle needs." \
           "Use a commit from after PR #20 merged." && exit 1)
+RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl import whatif, uplift" \
+ || (echo "REPO_SHA=$REPO_SHA predates what-if scoring and the uplift contract (PR #24)." \
+          "Use a commit from after PR #24 merged." && exit 1)
 
 # Weights, feature pack and precomputed scores. Never committed: they are published on the
 # GitHub Release and pulled here, so there is one source of truth for them.
@@ -51,6 +55,7 @@ RUN mkdir -p /app/artifacts \
  && curl -fsSL "$BUNDLE_URL"  -o /tmp/bundle.zip && unzip -q /tmp/bundle.zip -d /app/artifacts \
  && curl -fsSL "$PACK_URL"    -o /tmp/pack.zip   && unzip -q /tmp/pack.zip   -d /app/artifacts \
  && curl -fsSL "$SCORES_URL"  -o /app/artifacts/scores.csv \
+ && curl -fsSL "$TIERS_URL"   -o /app/artifacts/customer_tier.csv \
  && rm -f /tmp/bundle.zip /tmp/pack.zip \
  && ls -la /app/artifacts
 # Each release zip must unpack to one top folder: e8_v1/ (matching BUNDLE_DIR below) and
@@ -62,18 +67,20 @@ RUN test -f /app/artifacts/e8_v1/manifest.json && test -f /app/artifacts/feature
 
 COPY app/ /app/app/
 
-# MAX_BATCH caps POST /scores. Measured peak memory is 1,424 MB at 1,000 ids and 2,472 MB at
-# 5,000, so 1,000 is what keeps the 2 GiB Azure container safe. The code default stays 5,000;
-# this makes the image safe even if the platform setting is forgotten.
+# MAX_BATCH caps POST /scores. With app/main.py scoring one request at a time, 256 customers per
+# batch, it keeps the 2 GiB Azure container safe (measurements: DEPLOYMENT.md decision 19). The code
+# default stays 5,000; this makes the image safe even if the platform setting is forgotten.
 ENV PYTHONPATH=/app \
     BUNDLE_DIR=/app/artifacts/e8_v1 \
     PACK_DIR=/app/artifacts/feature_pack \
     SCORES_CSV=/app/artifacts/scores.csv \
+    TIERS_CSV=/app/artifacts/customer_tier.csv \
     MODEL_VERSION=e8_v1 \
     MAX_BATCH=1000
 
 EXPOSE 7860
-# Startup re-hashes every feature-pack file against its manifest, checks the pack was built with
+# Startup re-hashes every feature-pack file against its manifest and the tier file against the hash
+# pinned in app/pack.py, checks the pack was built with
 # the bundle's duration setting, and asserts the event vocabulary still matches the bundle, so a
 # mismatched artifact fails loudly here rather than quietly serving wrong numbers.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
