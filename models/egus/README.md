@@ -21,7 +21,7 @@
 | Comparisons, significance tests, fairness | [`results/`](results/): `compare_*`, `bootstrap_*` (incl. `bootstrap_e7_vs_03.csv`; `bootstrap_e8.csv` is E8 against E7), `bias_e7.csv`, `bias_e8.csv`, `confusion_matrix_e7_seed1.png` |
 | Shared split files | [`folds.csv`](folds.csv) (5 customer folds), [`holdout_8020_ids.csv`](holdout_8020_ids.csv) (team holdout) |
 | Test-set predictions | [`results/test_E8.csv`](results/test_E8.csv) (current), [`results/test_E7.csv`](results/test_E7.csv) (PR1) |
-| Tests | [`tests/`](tests/): 121 (68 up to E8, 53 for the what-if and uplift hand-over). All pass with the `e8_v1` weights (`SHOPSPHERE_BUNDLE`), `SHOPSPHERE_OOF_DIR=results`, and the unpacked release zips (`BUNDLE_DIR`, `PACK_DIR`); tests whose files are missing are skipped |
+| Tests | [`tests/`](tests/): 121 (68 up to E8, 53 for the what-if and uplift hand-over). Most skip silently when their files are missing: §3b has the commands that run all of them |
 | Trained weights | GitHub Releases `egus-e8-v1` (current) and `egus-e7-v1` (links in section 5) |
 | PR1 slides and charts | [`docs/slides/egus/`](../../docs/slides/egus/) |
 | AI Use Log | [`docs/ai_use_logs/egus.md`](../../docs/ai_use_logs/egus.md) |
@@ -73,8 +73,8 @@ A two-branch PyTorch network that predicts whether a customer buys between 1 and
 - `notebooks/kaggle_e8_train.ipynb`: Kaggle run E8 (GPU T4): tests, 5 seeds, comparison with E7, export,
   test-set and full scoring. Input: `shopsphere_code_e8.zip` (this folder's code plus the reference scores).
 - `src/shopsphere_dl/`: the package (features, sequences, model, training, tuning, export, prediction, fairness).
-- `tests/`: `pytest tests` with the environment below set (leakage, extra features, fairness, model,
-  prediction; 51 passed, 3 skipped on 19 Nov; 68 from 23 Dec with the A4 duration-fix tests, see section 8).
+- `tests/`: 121 tests (51 passed, 3 skipped on 19 Nov; 68 from 23 Dec with the A4 duration-fix tests, see
+  section 8; 121 from 24 Dec). How to run them: section 3b.
 - `scripts/compare_e7.py`: comparison tables, paired bootstrap and bias check.
 
 ```bash
@@ -100,6 +100,64 @@ Every rule is applied in code at every snapshot and checked by a test (`tests/`,
 | Profile (CRM) columns, known only at 30 Sep 2024, are blank on earlier snapshots | `features_extra.add_extra()` | `test_crm_blank_on_every_earlier_snapshot` |
 | Browsing data (my cleaning part) | `personA_browsing.ipynb` checks dates: 0 sessions after 30 Sep 2024 | chart 1 and `quality_log.csv` |
 | My own baseline 03 | `baseline_03/rerun_03_strict_cutoff.py` applies the ruling to the notebook's SQL | re-run reproduces the saved scores |
+
+## 3b. Running every test
+Tests skip, without failing, when a file they need is missing. **A full run is 121 passed here and 43 passed
+for the service, with 0 skipped.** Fewer passed means a setting is missing; `-rs` prints which.
+
+**Files.** Put them in this folder's `weights/`, which git ignores, except the database:
+
+| File | From |
+|---|---|
+| `weights/e8_v1/`, `weights/feature_pack/` | `e8_v1.zip` and `feature_pack.zip`, unpacked, from Release `egus-e8-v1` |
+| `weights/customer_tier.csv` | The same Release |
+| `shopsphere.db` (in this folder; git ignores it) | The team's copy |
+
+**Packages:** `pip install -r ../../deploy/requirements.txt pytest httpx`. Use these exact versions: the
+weights hold pickled scikit-learn objects.
+
+**Commands**, from `models/egus`. Windows Command Prompt:
+
+```
+set PYTHONPATH=src;..\..\deploy
+set SHOPSPHERE_DB=shopsphere.db
+set SHOPSPHERE_FOLDS=folds.csv
+set SHOPSPHERE_BUNDLE=weights/e8_v1
+set SHOPSPHERE_OOF_DIR=results
+set BUNDLE_DIR=weights/e8_v1
+set PACK_DIR=weights/feature_pack
+set TIERS_CSV=weights/customer_tier.csv
+set SCORES_CSV=../../outputs/scores_e8_v1.csv
+python -m pytest tests -q -rs
+python -m pytest ../../deploy/test_service.py -q -rs
+```
+
+Linux or macOS:
+
+```bash
+export PYTHONPATH=src:../../deploy SHOPSPHERE_DB=shopsphere.db SHOPSPHERE_FOLDS=folds.csv
+export SHOPSPHERE_BUNDLE=weights/e8_v1 SHOPSPHERE_OOF_DIR=results
+export BUNDLE_DIR=weights/e8_v1 PACK_DIR=weights/feature_pack
+export TIERS_CSV=weights/customer_tier.csv SCORES_CSV=../../outputs/scores_e8_v1.csv
+python -m pytest tests -q -rs
+python -m pytest ../../deploy/test_service.py -q -rs
+```
+
+**What each file needs:**
+
+| Test file | Tests | Settings, besides `PYTHONPATH` |
+|---|---|---|
+| `test_no_leakage.py` | 39 | `SHOPSPHERE_DB`, `SHOPSPHERE_FOLDS` |
+| `test_whatif.py` | 30 | `BUNDLE_DIR`, `PACK_DIR`, `SHOPSPHERE_DB`. All 30 skip without `BUNDLE_DIR` and `PACK_DIR` |
+| `test_uplift.py` | 17 | `SHOPSPHERE_DB`. 3 skip without the database |
+| `test_model.py` | 10 | `SHOPSPHERE_DB` |
+| `test_duration_fix.py` | 6 | `SHOPSPHERE_DB` |
+| `test_extra_features.py` | 6 | `SHOPSPHERE_DB` |
+| `test_encode_once.py` | 4 | `SHOPSPHERE_BUNDLE`, `SHOPSPHERE_DB`. All skip without the bundle |
+| `test_fairness.py` | 4 | None |
+| `test_predict.py` | 3 | `SHOPSPHERE_BUNDLE`, `SHOPSPHERE_DB`, `SHOPSPHERE_OOF_DIR`. All skip without the bundle; one more needs `SHOPSPHERE_OOF_DIR` |
+| `test_scoring_guards.py` | 2 | None |
+| `deploy/test_service.py` | 43 | `BUNDLE_DIR`, `PACK_DIR`, `SCORES_CSV`, `SHOPSPHERE_DB`, `TIERS_CSV`. The endpoint tests skip without `SCORES_CSV` and `TIERS_CSV`; 2 need the database |
 
 ## 4. Evaluation & Results (team 80/20 holdout, 12,800 customers)
 | | GRU + MLP seed 1 | GRU + MLP 5 seeds | LightGBM `02` seed 42 (team-reported) |

@@ -51,7 +51,8 @@ Base URL: `https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecon
 
 ### `GET /health`
 ```json
-{ "status": "ok", "model_version": "e8_v1", "models_loaded": 25, "customers": 80000,
+{ "status": "ok", "model_version": "e8_v1", "service_version": "1.1.0",
+  "models_loaded": 25, "customers": 80000,
   "snapshot": "2024-09-30", "no_history_customers": 6455,
   "startup_seconds": 0.9, "uptime_seconds": 1.6 }
 ```
@@ -94,12 +95,42 @@ Unknown ids come back in `not_found` rather than failing the whole request.
   "customers": [ {"customer_id": 33281, "score": 0.994411, "rank": 1, "group": "35-44"} ] }
 ```
 
+### `POST /whatif`, `GET /features`, `GET /uplift/{customer_id}`
+**From `service_version` 1.1.0.** Check `/health`: if it shows no `service_version`, the live service is
+older and these return 404; use the Python versions in §9 and §10 meanwhile.
+
+`POST /whatif` scores one customer with some profile values changed: at most **200 variants** per
+request (the Python function takes 1,000; run SHAP there, not here). Same rules and same result as §9.
+`null` means blank; `mode` is `scenario` (default) or `explain`.
+```json
+{ "customer_id": 33281, "changes": [ {"loyalty_score": 0.5} ] }
+```
+```json
+{ "model_version": "e8_v1", "snapshot": "2024-09-30", "customer_id": 33281, "mode": "scenario",
+  "real_scenario": true, "events": "unchanged", "baseline_score": 0.994411,
+  "variants": [ {"changes": {"loyalty_score": 0.5}, "score": 0.993565, "difference": -0.000846} ],
+  "warnings": [] }
+```
+Unknown customer → 404. A value or combination that is refused → 422, with the variant and the reason
+in `detail`. More than 200 variants → 413.
+
+`GET /features` returns the feature contract as JSON: the 51 features, their types and ranges.
+
+`GET /uplift/{customer_id}` returns the customer's official tier and seven rows, one per offer, with
+the columns in §10. Blank estimates are `null`. **Today these are random numbers:** `is_dummy` is 1 and
+`model_version` is `uplift_dummy_v0`.
+
+### Busy: 503
+`/score`, `/scores` and `/whatif` run the model one request at a time (from 1.1.0). A request that has
+waited 30 seconds gets a **503** saying the service is busy: wait about 10 seconds (`Retry-After`) and
+send it again. The other endpoints never wait. So do not send scoring requests in parallel; it
+is not faster.
+
 ### `GET /reasons/{customer_id}`
-Not in v1. Arrives Week 12. Returns the per-customer selection reason the Compliance agent needs
-for the W9 audit log — `retention_offer_policy.md` §7 requires that automated lists *"record, for
-each customer, the reason they were selected and the offer chosen"*. Until then it returns **501
-Not Implemented**, not 404: the endpoint is planned, not missing. Build the surface against it and
-leave the content empty.
+Returns **501**. Agreed 24 Dec 2026: the W2 explanations are made by the AI pair (SHAP, DiCE and the LLM
+text), using `/whatif` or §9, and are not served here. The selection reason that
+`retention_offer_policy.md` §7 requires for the audit log comes from their component too. Whether to
+remove the path is a team decision (§7).
 
 ---
 
@@ -214,7 +245,7 @@ endpoint paths, and the meaning of `score`.
 
 ## 9. What-if scoring (for SHAP and DiCE)
 
-Added 24 Dec 2026. Python only for now, on your own machine; an HTTP version is planned. Unpack
+Added 24 Dec 2026. In Python on your own machine; `POST /whatif` (§2) is the HTTP version. Unpack
 `e8_v1.zip` and `feature_pack.zip` from Release `egus-e8-v1` and install `deploy/requirements.txt`.
 No database is needed. From the repo root, with `models/egus/src` and `deploy` on `PYTHONPATH`:
 

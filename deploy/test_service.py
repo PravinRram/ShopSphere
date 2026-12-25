@@ -4,6 +4,7 @@ Run with the artifacts in place:
 
     PYTHONPATH=models/egus/src:deploy \\
       BUNDLE_DIR=models/e8_v1 PACK_DIR=feature_pack SCORES_CSV=outputs/scores_e8_v1.csv \\
+      TIERS_CSV=customer_tier.csv \\
       pytest deploy/test_service.py -q
 
 Tests that need the database skip without SHOPSPHERE_DB, so this suite still runs in the
@@ -14,6 +15,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -22,12 +26,14 @@ import pytest
 BUNDLE = os.environ.get("BUNDLE_DIR")
 PACK = os.environ.get("PACK_DIR")
 SCORES = os.environ.get("SCORES_CSV")
+TIERS = os.environ.get("TIERS_CSV")
 DB = os.environ.get("SHOPSPHERE_DB")
 HERE = os.path.dirname(os.path.abspath(__file__))
 EGUS = os.path.join(HERE, os.pardir, "models", "egus")
 
 needs_artifacts = pytest.mark.skipif(not (BUNDLE and PACK), reason="BUNDLE_DIR and PACK_DIR not set")
-needs_scores = pytest.mark.skipif(not SCORES, reason="SCORES_CSV not set")
+# The service starts only with every artifact, so an endpoint test needs both files.
+needs_scores = pytest.mark.skipif(not (SCORES and TIERS), reason="SCORES_CSV and TIERS_CSV not set")
 needs_db = pytest.mark.skipif(not DB, reason="SHOPSPHERE_DB not set")
 
 
@@ -114,6 +120,7 @@ def test_health(client):
     assert body["models_loaded"] == 25
     assert body["customers"] == 80000
     assert body["snapshot"] == "2024-09-30"
+    assert (body["model_version"], body["service_version"]) == ("e8_v1", "1.1.0")
 
 
 @needs_artifacts
@@ -191,7 +198,7 @@ def test_contact_list_rejects_a_bad_grouping(client):
 def test_reasons_is_explicitly_not_implemented(client):
     r = client.get("/reasons/0")
     assert r.status_code == 501
-    assert "Week 12" in r.json()["detail"]
+    assert "AI pair" in r.json()["detail"] and "/whatif" in r.json()["detail"]
 
 
 @needs_artifacts
@@ -201,3 +208,234 @@ def test_root_sends_visitors_to_the_api_page_not_a_404(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code in (302, 307) and r.headers["location"] == "/docs"
     assert client.get("/docs").status_code == 200
+
+
+# --------------------------------------------------------------------------- one request scores at a time
+
+@pytest.fixture
+def slow(client, monkeypatch):
+    """Replace the two scoring functions with ones that block until released, and count overlaps."""
+    from app import main
+    state = {"release": threading.Event(), "started": threading.Event(), "running": 0, "most": 0, "calls": 0}
+    guard = threading.Lock()
+
+    def wrap(real):
+        def f(*args):
+            with guard:
+                state["running"] += 1
+                state["calls"] += 1
+                state["most"] = max(state["most"], state["running"])
+            state["started"].set()
+            try:
+                assert state["release"].wait(60)
+                return real(*args)
+            finally:
+                with guard:
+                    state["running"] -= 1
+        return f
+    monkeypatch.setattr(main, "_score", wrap(main._score))
+    monkeypatch.setattr(main.S["what_if"], "score", wrap(main.S["what_if"].score))
+    yield state
+    state["release"].set()
+
+
+@needs_artifacts
+@needs_scores
+def test_scoring_requests_run_one_at_a_time(client, slow):
+    calls = [lambda: client.get("/score/16"), lambda: client.post("/scores", json={"customer_ids": [1, 2]}),
+             lambda: client.post("/whatif", json={"customer_id": 16, "changes": [{}]})] * 3
+    with ThreadPoolExecutor(9) as pool:
+        futures = [pool.submit(c) for c in calls]
+        assert slow["started"].wait(10)
+        time.sleep(0.5)                                      # time for a second one to slip in
+        assert slow["calls"] == 1
+        slow["release"].set()
+        assert [f.result().status_code for f in futures] == [200] * 9
+    assert slow["most"] == 1 and slow["calls"] == 9
+
+
+@needs_artifacts
+@needs_scores
+def test_a_long_wait_ends_in_503_and_the_service_recovers(client, slow, monkeypatch):
+    from app import main
+    assert main.LOCK_WAIT == 30
+    monkeypatch.setattr(main, "LOCK_WAIT", 1.0)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.get, "/score/16")
+        assert slow["started"].wait(10)
+        for call in (lambda: client.get("/score/1"), lambda: client.post("/scores", json={"customer_ids": [1]}),
+                     lambda: client.post("/whatif", json={"customer_id": 1, "changes": [{}]})):
+            t = time.time()
+            r = call()
+            assert r.status_code == 503 and 0.9 < time.time() - t < 3
+            assert "busy" in r.json()["detail"] and "retry" in r.json()["detail"] and "Retry-After" in r.headers
+        slow["release"].set()
+        assert first.result().status_code == 200             # the one that held the lock is unharmed
+    assert client.get("/score/1").status_code == 200         # and a timed-out wait leaves the lock free
+
+
+@needs_artifacts
+@needs_scores
+def test_a_failed_request_releases_the_lock(client, monkeypatch):
+    from app import main
+    real = main._score
+    monkeypatch.setattr(main, "_score", lambda ids: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        client.get("/score/16")
+    monkeypatch.setattr(main, "_score", real)
+    monkeypatch.setattr(main, "LOCK_WAIT", 1.0)
+    assert client.get("/score/16").status_code == 200
+
+
+@needs_artifacts
+@needs_scores
+def test_a_long_queue_does_not_block_the_other_endpoints(client, slow):
+    """60 waiting requests: more than the 40 worker threads the server has."""
+    with ThreadPoolExecutor(60) as pool:
+        waiting = [pool.submit(client.get, "/score/16") for _ in range(60)]
+        assert slow["started"].wait(10)
+        time.sleep(1)
+        for path in ("/health", "/docs", "/openapi.json", "/features", "/uplift/16", "/contact-list?k=10"):
+            t = time.time()
+            assert client.get(path).status_code == 200
+            assert time.time() - t < 2, f"{path} waited for the scoring queue"
+        assert slow["calls"] == 1 and not any(f.done() for f in waiting)
+        slow["release"].set()
+        assert {f.result().status_code for f in waiting} == {200}
+
+
+# --------------------------------------------------------------------------- /whatif and /features
+
+@needs_artifacts
+@needs_scores
+def test_whatif_matches_score_and_the_python_function(client):
+    from app import main
+    changes = [{}, {"loyalty_score": 0.5}, {"email_opt_in": 0}, {"age": None, "age_is_missing": 1}]
+    r = client.post("/whatif", json={"customer_id": 33281, "changes": changes})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert abs(body["baseline_score"] - client.get("/score/33281").json()["score"]) <= 1.1e-6
+    direct = main.S["what_if"].score(33281, changes)
+    assert [v["score"] for v in body["variants"]] == [round(v["score"], 6) for v in direct["variants"]]
+    assert [v["changes"] for v in body["variants"]] == changes
+    assert (body["model_version"], body["mode"], body["real_scenario"], body["events"]) == \
+        ("e8_v1", "scenario", True, "unchanged")
+    assert body["variants"][0]["difference"] == 0 and body["warnings"] == []
+
+
+@needs_artifacts
+@needs_scores
+def test_whatif_takes_200_variants_and_no_more(client):
+    many = [{"loyalty_score": 0.1 + i / 1000} for i in range(201)]
+    ok = client.post("/whatif", json={"customer_id": 16, "changes": many[:200]})
+    assert ok.status_code == 200 and len(ok.json()["variants"]) == 200
+    over = client.post("/whatif", json={"customer_id": 16, "changes": many})
+    assert over.status_code == 413 and "limit of 200" in over.json()["detail"]
+
+
+@needs_artifacts
+@needs_scores
+@pytest.mark.parametrize("body, status, message", [
+    ('{"customer_id": 900001, "changes": [{}]}', 404, "not in the feature pack"),
+    ('{"customer_id": 16, "changes": [{"age": -5}]}', 422, "variant 0: age=-5 is outside 18 to 78"),
+    ('{"customer_id": 16, "changes": [{"customer_tier": "Diamond"}]}', 422, "not one of Bronze"),
+    ('{"customer_id": 16, "changes": [{"cutoff": "2025-06-30"}]}', 422, "cutoff cannot be changed"),
+    ('{"customer_id": 16, "changes": [{"total_orders": 5}]}', 422, "no real customer looks like this"),
+    ('{"customer_id": 16, "changes": [{"age": NaN}]}', 422, "finite number"),
+    ('{"customer_id": 16, "changes": [{"age": 1e999}]}', 422, "finite number"),
+    ('{"customer_id": 16, "changes": [{"age": 1' + "0" * 400 + '}]}', 422, "finite number"),
+    ('{"customer_id": 16, "changes": [{"age": [30]}]}', 422, "not a single value"),
+    ('{"customer_id": 16, "changes": [{"age": {"a": 1}}]}', 422, "not a single value"),
+    ('{"customer_id": 16, "changes": [{"country_code": true}]}', 422, "not one of"),
+    ('{"customer_id": 16, "changes": [{"": 1}]}', 422, "unknown feature"),
+    ('{"customer_id": 16, "changes": []}', 422, None),
+    ('{"customer_id": 16, "changes": [5]}', 422, None),
+    ('{"customer_id": "16", "changes": [{}]}', 422, None),
+    ('{"customer_id": true, "changes": [{}]}', 422, None),
+    ('{"customer_id": 16, "changes": [{}], "mode": "anything"}', 422, None),
+    ('not json', 422, None),
+])
+def test_bad_whatif_requests_get_a_reason_not_a_500(client, body, status, message):
+    r = client.post("/whatif", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == status, r.text
+    if message:
+        assert message in r.json()["detail"]
+
+
+@needs_artifacts
+@needs_scores
+def test_explain_mode_is_marked_as_not_a_scenario(client):
+    r = client.post("/whatif", json={"customer_id": 16, "changes": [{"total_orders": 5}], "mode": "explain"})
+    assert r.status_code == 200 and r.json()["real_scenario"] is False and "total_orders" in r.json()["warnings"][0]
+
+
+@needs_artifacts
+@needs_scores
+def test_features_returns_the_committed_contract_without_roles(client):
+    from shopsphere_dl.contract import load_contract
+    body = client.get("/features").json()
+    assert body == load_contract("e8_v1") and len(body["features"]) == 51
+    assert not any("role" in f for f in body["features"]), "the roles are not agreed yet"
+
+
+# --------------------------------------------------------------------------- /uplift
+
+@needs_artifacts
+@needs_scores
+def test_uplift_rows_follow_the_contract_and_say_they_are_dummies(client):
+    from shopsphere_dl import uplift as U
+    ids = {0: "Bronze", 3: "Silver", 17: "Gold", 6: "Platinum"}
+    want = U.make_dummy(pd.Series(ids).sort_index())
+    for cid, tier in ids.items():
+        body = client.get(f"/uplift/{cid}").json()
+        assert body["customer_tier"] == tier and body["is_dummy"] == 1 and "random numbers" in body["warning"]
+        assert body["model_version"] == "uplift_dummy_v0"
+        got = pd.DataFrame(body["offers"])
+        assert (got.is_dummy == 1).all() and (got.model_version == "uplift_dummy_v0").all()
+        assert list(got.columns) == U.COLUMNS
+        expected = want[want.customer_id == cid].reset_index(drop=True)
+        pd.testing.assert_frame_equal(got, expected, check_dtype=False)
+    assert client.get("/uplift/999999").status_code == 404
+
+
+@needs_artifacts
+@needs_scores
+def test_uplift_uses_the_official_tier_not_the_recomputed_one(client, pack):
+    """61 customers have a higher tier in the feature pack. 3098 is Bronze, and Silver in the pack."""
+    rows, _, _ = pack
+    recomputed = rows.set_index("customer_id").customer_tier
+    tiers = pd.read_csv(TIERS).set_index("customer_id").customer_tier
+    assert (recomputed.reindex(tiers.index) != tiers).sum() == 61
+    assert recomputed[3098] == "Silver"
+    body = client.get("/uplift/3098").json()
+    v15 = next(o for o in body["offers"] if o["offer_code"] == "OFF-V15")
+    assert body["customer_tier"] == "Bronze" and v15["tier_eligible"] == 0 and v15["uplift"] is None
+
+
+@needs_artifacts
+@needs_scores
+def test_a_changed_tier_file_is_refused(pack, tmp_path):
+    from app.pack import load_tiers
+    rows, _, _ = pack
+    assert len(load_tiers(TIERS, rows.customer_id)) == 80000
+    with open(TIERS, "rb") as f:
+        text = f.read()
+    changed = tmp_path / "customer_tier.csv"
+    for bad in (text.replace(b"0,Bronze", b"0,Platinum", 1), text.replace(b"\n", b"\r\n")):
+        changed.write_bytes(bad)
+        with pytest.raises(RuntimeError, match="not the released one"):
+            load_tiers(str(changed), rows.customer_id)
+    with pytest.raises(RuntimeError, match="same customers"):
+        load_tiers(TIERS, rows.customer_id.iloc[1:])
+
+
+@needs_scores
+@needs_db
+def test_the_tier_file_is_what_the_script_writes(tmp_path):
+    import subprocess
+    import sys
+    out = tmp_path / "customer_tier.csv"
+    subprocess.run([sys.executable, os.path.join(HERE, "build_customer_tiers.py"), "--db", DB, "--out", str(out)],
+                   check=True)
+    with open(TIERS, "rb") as f:
+        assert out.read_bytes() == f.read()

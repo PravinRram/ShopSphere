@@ -17,6 +17,10 @@ from shopsphere_dl.sequences import EventStore
 
 FILES = ("rows.parquet", "events.npz", "vocab.json")
 
+# customer_tier.csv on Release egus-e8-v1, written by deploy/build_customer_tiers.py. The pack's files
+# are checked against the manifest inside the pack; this file stands alone, so its hash is pinned here.
+TIERS_SHA256 = "b4f3467c765885e3ad30d4ee707e65e242826dfbd0e3e3dc959a7a59a8ef193a"
+
 
 def _sha256(path: str) -> str:
     h = hashlib.sha256()
@@ -51,3 +55,15 @@ def load(pack_dir: str, verify: bool = True) -> tuple[pd.DataFrame, EventStore, 
                        day=arrays["day"], numeric=arrays["numeric"],
                        categorical=arrays["categorical"], vocab=vocab)
     return rows, store, manifest
+
+
+def load_tiers(path: str, customer_ids) -> pd.Series:
+    """The official customer_tier by customer_id, for offer eligibility. Refuses any other file."""
+    got = _sha256(path)
+    if got != TIERS_SHA256:
+        raise RuntimeError(f"customer tier file {path} is not the released one "
+                           f"(sha256 {got[:12]}… != {TIERS_SHA256[:12]}…)")
+    tiers = pd.read_csv(path).set_index("customer_id").customer_tier
+    if set(tiers.index) != set(customer_ids):
+        raise RuntimeError("customer tier file and feature pack do not hold the same customers")
+    return tiers
