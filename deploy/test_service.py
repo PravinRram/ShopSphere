@@ -295,7 +295,8 @@ def test_a_long_queue_does_not_block_the_other_endpoints(client, slow):
         waiting = [pool.submit(client.get, "/score/16") for _ in range(60)]
         assert slow["started"].wait(10)
         time.sleep(1)
-        for path in ("/health", "/docs", "/openapi.json", "/features", "/uplift/16", "/contact-list?k=10"):
+        for path in ("/health", "/docs", "/openapi.json", "/features", "/features/16", "/uplift/16",
+                     "/contact-list?k=10"):
             t = time.time()
             assert client.get(path).status_code == 200
             assert time.time() - t < 2, f"{path} waited for the scoring queue"
@@ -376,6 +377,36 @@ def test_features_returns_the_committed_contract_without_roles(client):
     body = client.get("/features").json()
     assert body == load_contract("e8_v1") and len(body["features"]) == 51
     assert not any("role" in f for f in body["features"]), "the roles are not agreed yet"
+
+
+@needs_artifacts
+@needs_scores
+def test_features_of_one_customer_are_the_values_the_model_scores(client, pack):
+    rows, store, _ = pack
+    contract = client.get("/features").json()["features"]
+    no_history = int(np.setdiff1d(rows.customer_id, store.customer_ids)[0])
+    no_age = int(rows.customer_id[rows.age.isna()].iloc[0])
+    blanks = 0
+    for cid in (33281, 16, 3098, no_history, no_age):
+        body = client.get(f"/features/{cid}").json()
+        assert (body["customer_id"], body["model_version"], body["snapshot"]) == (cid, "e8_v1", "2024-09-30")
+        got = body["features"]
+        assert list(got) == [f["name"] for f in contract] and len(got) == 51
+        row = rows[rows.customer_id == cid].iloc[0]
+        for f in contract:
+            value, real = got[f["name"]], row[f["name"]]
+            if value is None:
+                blanks += 1
+                assert pd.isna(real) and f["blank_allowed"], f["name"]
+            else:
+                assert value == real, f["name"]                      # exact: nothing is rounded
+                assert isinstance(value, {"category": str, "integer": int, "number": (int, float)}[f["type"]])
+        # Sent back as a what-if, all 51 are accepted and the score does not move.
+        same = client.post("/whatif", json={"customer_id": cid, "changes": [got]})
+        assert same.status_code == 200 and same.json()["variants"][0]["difference"] == 0
+    assert blanks > 0, "no customer here has a blank, so blanks were not tested"
+    assert client.get("/features/900001").status_code == 404
+    assert client.get("/features/abc").status_code == 422
 
 
 # --------------------------------------------------------------------------- /uplift

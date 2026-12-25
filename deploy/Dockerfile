@@ -45,9 +45,9 @@ RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl.predic
 RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl.sequences import numeric_columns" \
  || (echo "REPO_SHA=$REPO_SHA predates the A4 duration fix (PR #20), which an e8_v1 bundle needs." \
           "Use a commit from after PR #20 merged." && exit 1)
-RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl import whatif, uplift" \
- || (echo "REPO_SHA=$REPO_SHA predates what-if scoring and the uplift contract (PR #24)." \
-          "Use a commit from after PR #24 merged." && exit 1)
+RUN python -c "import sys; sys.path.insert(0, '/app'); from shopsphere_dl import whatif, uplift; whatif.WhatIf.values" \
+ || (echo "REPO_SHA=$REPO_SHA has no WhatIf.values, which GET /features/{id} needs." \
+          "Use the main commit this Dockerfile is on." && exit 1)
 
 # Weights, feature pack and precomputed scores. Never committed: they are published on the
 # GitHub Release and pulled here, so there is one source of truth for them.

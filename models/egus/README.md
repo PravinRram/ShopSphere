@@ -102,7 +102,7 @@ Every rule is applied in code at every snapshot and checked by a test (`tests/`,
 | My own baseline 03 | `baseline_03/rerun_03_strict_cutoff.py` applies the ruling to the notebook's SQL | re-run reproduces the saved scores |
 
 ## 3b. Running every test
-Tests skip, without failing, when a file they need is missing. **A full run is 121 passed here and 43 passed
+Tests skip, without failing, when a file they need is missing. **A full run is 121 passed here and 44 passed
 for the service, with 0 skipped.** Fewer passed means a setting is missing; `-rs` prints which.
 
 **Files.** Put them in this folder's `weights/`, which git ignores, except the database:
@@ -157,7 +157,7 @@ python -m pytest ../../deploy/test_service.py -q -rs
 | `test_fairness.py` | 4 | None |
 | `test_predict.py` | 3 | `SHOPSPHERE_BUNDLE`, `SHOPSPHERE_DB`, `SHOPSPHERE_OOF_DIR`. All skip without the bundle; one more needs `SHOPSPHERE_OOF_DIR` |
 | `test_scoring_guards.py` | 2 | None |
-| `deploy/test_service.py` | 43 | `BUNDLE_DIR`, `PACK_DIR`, `SCORES_CSV`, `SHOPSPHERE_DB`, `TIERS_CSV`. The endpoint tests skip without `SCORES_CSV` and `TIERS_CSV`; 2 need the database |
+| `deploy/test_service.py` | 44 | `BUNDLE_DIR`, `PACK_DIR`, `SCORES_CSV`, `SHOPSPHERE_DB`, `TIERS_CSV`. The endpoint tests skip without `SCORES_CSV` and `TIERS_CSV`; 2 need the database |
 
 ## 4. Evaluation & Results (team 80/20 holdout, 12,800 customers)
 | | GRU + MLP seed 1 | GRU + MLP 5 seeds | LightGBM `02` seed 42 (team-reported) |

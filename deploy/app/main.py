@@ -262,6 +262,18 @@ async def features():
     return S["what_if"].contract
 
 
+@app.get("/features/{customer_id}")
+async def features_one(customer_id: int):
+    """One customer's current values of those 51 features: where a what-if starts. null = blank."""
+    try:
+        values = S["what_if"].values(customer_id)
+    except UnknownCustomer as e:
+        raise HTTPException(404, str(e)) from None
+    contract = S["what_if"].contract
+    return {"customer_id": customer_id, "model_version": contract["model_version"],
+            "snapshot": contract["snapshot"], "features": values}
+
+
 @app.get("/uplift/{customer_id}")
 async def uplift_one(customer_id: int):
     """Uplift per offer for one customer. DUMMY: random numbers until the W3 model exists."""
