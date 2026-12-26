@@ -83,6 +83,16 @@ class WhatIf:
     def _base(self, customer_id: int) -> pd.DataFrame:
         return self.rows[self.rows.customer_id == customer_id]
 
+    def values(self, customer_id: int) -> dict:
+        """The customer's current value of every feature, in the contract's order; None = blank.
+
+        The starting point for a what-if. `score` accepts any of these values back unchanged.
+        """
+        row = self._base(check_customer(customer_id, self.rows)).iloc[0]
+        kinds = {"category": str, "integer": int, "number": float}
+        return {f["name"]: None if pd.isna(row[f["name"]]) else kinds[f["type"]](row[f["name"]])
+                for f in self.contract["features"]}
+
     def _score_rows(self, customer_id: int, v: pd.DataFrame) -> np.ndarray:
         """Score full rows of one customer: the id goes in once, the variants go in as rows."""
         out = predict.score(self.bundle, None, [customer_id], rows=v, store=self.store,

@@ -95,7 +95,7 @@ Unknown ids come back in `not_found` rather than failing the whole request.
   "customers": [ {"customer_id": 33281, "score": 0.994411, "rank": 1, "group": "35-44"} ] }
 ```
 
-### `POST /whatif`, `GET /features`, `GET /uplift/{customer_id}`
+### `POST /whatif`, `GET /features`, `GET /features/{customer_id}`, `GET /uplift/{customer_id}`
 **From `service_version` 1.1.0.** Check `/health`: if it shows no `service_version`, the live service is
 older and these return 404; use the Python versions in §9 and §10 meanwhile.
 
@@ -115,6 +115,16 @@ Unknown customer → 404. A value or combination that is refused → 422, with t
 in `detail`. More than 200 variants → 413.
 
 `GET /features` returns the feature contract as JSON: the 51 features, their types and ranges.
+
+`GET /features/{customer_id}` returns that customer's current value of all 51, under the contract's
+names: where a slider or DiCE starts. In Python: `w.values(33281)`. (Example cut to three features.)
+```json
+{ "customer_id": 33281, "model_version": "e8_v1", "snapshot": "2024-09-30",
+  "features": { "age": 39, "loyalty_score": 0.937, "customer_tier": "Platinum" } }
+```
+`null` means blank. Values are not rounded, so any of them can go straight back into `/whatif`.
+`customer_tier` here is the model's own, recomputed from spend; for offers use the official tier in
+`/uplift/{customer_id}` (they differ for 61 customers). Unknown customer → 404.
 
 `GET /uplift/{customer_id}` returns the customer's official tier and seven rows, one per offer, with
 the columns in §10. Blank estimates are `null`. **Today these are random numbers:** `is_dummy` is 1 and

@@ -175,7 +175,7 @@ Every response carries `model_version` so a bump is visible to anything that cac
   10 numbers per event where E7 read 9; a pack built with the other setting would otherwise start
   and then fail every request, so the service stops at startup instead, with the reason.
 
-`deploy/test_service.py` holds 43 tests, including both parity checks, the pack/bundle check and the
+`deploy/test_service.py` holds 44 tests, including both parity checks, the pack/bundle check and the
 scoring lock. The commands and settings to run all of them:
 [`models/egus/README.md` §3b](../models/egus/README.md#3b-running-every-test).
 

@@ -329,6 +329,7 @@ now names the AI pair in its message:
 | `POST /whatif`, customer 16, change `{"age": -5}` | 422, "outside 18 to 78" |
 | `POST /whatif`, customer 900001 / 201 variants | 404 / 413 |
 | `GET /features` | 51 features |
+| `GET /features/33281` / `GET /features/900001` | 51 values, `customer_tier` Platinum, `total_orders` 85 / 404 |
 | `GET /uplift/3098` | Bronze, 7 offers, all `is_dummy` 1, `OFF-V15` not eligible (the pack's tier would allow it) |
 | Two `POST /scores` of 1,000 ids at once, `/health` meanwhile | both 200, `/health` answers at once, uptime still rising afterwards (no restart) |
 
