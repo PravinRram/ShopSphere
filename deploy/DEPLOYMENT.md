@@ -108,8 +108,8 @@ And two for specific users:
 - **Dashboard (W6):** never calculate precision@k, AUC or PR-AUC from these scores. They average all 25
   models, and 20 of them saw each of the 64,000 training customers, so the numbers come out too
   good. The honest figures are the out-of-fold ones in `models/egus/results/metrics.json`.
-- **Audit log (W9):** `/reasons/{customer_id}` returns 501. The reason each customer was selected comes from
-  the AI pair's W2 explanations, not from this service.
+- **Audit log (W9):** `/reasons/{customer_id}` returns 501. The proposal is that the reason each customer was
+  selected comes from the AI pair's W2 explanations; not yet agreed with them (§9).
 
 ## 2. Timeline
 
@@ -122,7 +122,7 @@ And two for specific users:
 | 22 Dec | Spec corrected to match the running service (PR #17); live service rechecked |
 | 23 Dec | A4 data fix merged behind a setting (PR #20); E8 trained on Kaggle and adopted, a tie with E7 (PR #21) |
 | 23 Dec | Deploy changes for E8 merged (PR #22, `47f0535`); Release `egus-e8-v1` published, with the bundle zip repacked (§7); image `e8_v1` built from `REPO_SHA=47f0535`, tested locally and pushed; Azure switched to `e8_v1`; every verification check passed (§6) |
-| 24 Dec | `/reasons` handed to the AI pair with the rest of W2; what-if scoring, the feature contract and the uplift contract merged (PR #24) |
+| 25 Dec | What-if scoring, the feature contract and the uplift contract merged (PR #24) |
 | 25–27 Dec | `/whatif`, `/features`, `/uplift` and the scoring lock merged (PR #25, #26); `customer_tier.csv` added to Release `egus-e8-v1` |
 | 27 Dec | Image `e8_v1-limbs1` built from `REPO_SHA=a1426dd`, checked locally (21 of 21) and pushed; Azure switched; live check 21 of 21 (§6) |
 
@@ -154,9 +154,9 @@ Each decision records what else was considered and the evidence it rests on.
    can change a score without raising an error.
 6. **Score customers with no history; answer 501 for reasons.** The 6,455 customers (8%) with
    no sessions or orders get a score from the model's learned start token rather than a 404.
-   `/reasons` returns 501. It was planned for this service until 24 Dec, when W2 explanations went to the
-   AI pair; the path stays, and its message says where reasons come from, because removing a path is
-   a team decision (spec §7).
+   `/reasons` returns 501. It was planned for this service; since the AI pair builds the W2 explanations,
+   the proposal is that reasons come from them instead (§9). The 501 message in 1.1.0 already says
+   so, ahead of that agreement.
 
 ### Hosting
 
@@ -429,7 +429,9 @@ The same checks passed for `e7_v1` on 5 Dec: startup 0.8 s; `/score/33281` 0.995
 
 - The feature roles (which features staff can change) are provisional until agreed with the AI pair.
 - The W3 uplift model: until it exists `/uplift` serves random numbers, marked as a dummy.
-- Whether to remove `/reasons` altogether: a team decision (spec §7).
+- **`/reasons` is a proposal, not a decision:** that the AI pair's explanations supply the reasons and
+  this service does not. To be settled with them; changing or removing the path is a team decision
+  (spec §7), and if they disagree the 501 message needs a new image.
 - Confirm the agents read `outputs/scores_e8_v1.csv` and store `model_version` `e8_v1`
   (§5 step 5).
 

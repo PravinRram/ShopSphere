@@ -141,10 +141,11 @@ send it again. The other endpoints never wait. So do not send scoring requests i
 is not faster.
 
 ### `GET /reasons/{customer_id}`
-Returns **501**. Agreed 24 Dec 2026: the W2 explanations are made by the AI pair (SHAP, DiCE and the LLM
-text), using `/whatif` or §9, and are not served here. The selection reason that
-`retention_offer_policy.md` §7 requires for the audit log comes from their component too. Whether to
-remove the path is a team decision (§7).
+Returns **501**. **Proposed, not yet agreed with the AI pair:** they build the W2 explanations (SHAP, DiCE
+and the LLM text) using `/whatif` or §9, so the reasons would come from their component and this
+endpoint would not serve them. That includes the selection reason `retention_offer_policy.md` §7
+requires for the audit log. Until it is agreed the path stays and returns 501; removing it is a team
+decision (§7).
 
 ---
 
@@ -217,7 +218,7 @@ an evaluation result.
 
 **Explanations (W2)** — `/whatif`, `/features` and `/features/{customer_id}` for single what-ifs and the
 demo; the Python function in §9 for SHAP and DiCE, which need far more rows. The explanations
-themselves are the AI pair's: `/reasons` is not served here (§2).
+themselves are the AI pair's to build. Whether `/reasons` serves them is still a proposal (§2).
 
 **Re-engagement list (W3)** — `/uplift/{customer_id}` or the table in §10 (a dummy today);
 `/contact-list` with `k`, `fair` and `alpha` exposed to the user; and `/score` for single lookups. W3's expected-value calculation may treat `score` as a probability:
@@ -230,7 +231,7 @@ one E7 seed on its own. E7 with 5 seeds was 0.624 against 0.618.)
 **Policy checks and audit (W4, W9)** — the scores file. Policy checks run on the
 database (consent flags, open tickets, the 30-day contact rule), not on this service; what you
 need from here is the score, the rank and the `model_version` to write into the audit log. The reason
-each customer was selected comes from the W2 explanations, not from this service. At the
+each customer was selected would come from the W2 explanations (proposed, §2: `/reasons`). At the
 cutoff there are 1,634 `do_not_contact`, 25,586 email opt-outs, 52,383 SMS opt-outs, 42 open
 High-priority tickets and 2,910 customers contacted in September.
 

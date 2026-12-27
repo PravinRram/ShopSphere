@@ -207,7 +207,8 @@ scoring lock. The commands and settings to run all of them:
   under scikit-learn 1.6.1 on Kaggle and the image pins 1.9.1. Checked: rescoring all 80,000
   customers under 1.9.1 moved no score by more than 3e-8 and left the rank order identical
   (`DEPLOYMENT.md` §7).
-- **`/reasons` returns 501.** W2 explanations are made by the AI pair, not by this service.
+- **`/reasons` returns 501.** Whether the AI pair's W2 explanations replace it is still a proposal
+  (`DEPLOYMENT.md` §9).
 - **`/uplift` returns random numbers**, marked as a dummy, until the W3 model exists.
 - **Do not compute precision@k from the score table.** Scores for the 64,000 training customers are
   optimistically biased — 20 of the 25 models saw each of them. Only the 16,000 test customers are
