@@ -5,8 +5,8 @@
 > starts with `egus_` or is listed below.
 >
 > **Current version: E8** (23 Dec 2026), which is E7 retrained on corrected session durations (section 4a).
-> Sections 1–4 are the PR1 record for E7. The live scoring service runs `e7_v1` until it is redeployed with
-> `e8_v1` (`deploy/README.md`).
+> Sections 1–4 are the PR1 record for E7. The live scoring service has run E8 (`e8_v1`) since 23 Dec, and
+> service version 1.1.0 since 27 Dec (`deploy/README.md`).
 
 ## For the assessor: where to find my work
 | What | Where |
@@ -231,7 +231,7 @@ pass against `e8_v1`.
 
 The output is a **binary classification**: will the customer buy between 1 and 30 Oct 2024? The model
 gives a calibrated probability (0 to 1). It is used as a yes/no answer (probability ≥ 0.32, seed 1) and as a
-ranked list: the top 6,709 each week, shared fairly by age, go to the Targeting agent.
+ranked list: the top 6,709 each week, shared fairly by age, go to the re-engagement list (W3).
 
 ## 7. Code map (`src/shopsphere_dl/`)
 | Module | What it does |

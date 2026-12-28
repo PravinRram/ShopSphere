@@ -1,7 +1,7 @@
 # Deploying the scoring service — process, decisions and checks
 
 How the scoring service got from the model bundle to a public URL — first as E7 (5 Dec 2026), then
-as E8 (23 Dec) — what was decided along the way and why, what went wrong and how it was fixed, and
+as E8 (23 Dec), then with the what-if and uplift endpoints (27 Dec) — what was decided along the way and why, what went wrong and how it was fixed, and
 the checklist for every redeploy. For what
 the service is and how to run it, see [`README.md`](README.md); for the API contract, see
 [`docs/specs/scoring_interface.md`](../docs/specs/scoring_interface.md).
@@ -10,7 +10,8 @@ The target is the PR2 Deployment/Hosting A band: *"Model is deployed remotely wi
 (Guidebook, PR2 rubric, p.14).
 
 **Live:** https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontainerapps.io
-(`/docs` for the API page) — model `e8_v1` since 23 Dec 2026 (`e7_v1` before that).
+(`/docs` for the API page) — model `e8_v1` since 23 Dec 2026 (`e7_v1` before that), service version 1.1.0
+since 27 Dec.
 
 ## 1. Using the model
 
@@ -90,8 +91,9 @@ that route needs the database to build the feature pack.
 
 ### Things to know
 
-1. **The first call after a quiet spell takes about 6 seconds.** The live service scales to zero
-   after 5 idle minutes and has to start again. Use a timeout of at least 60 seconds, as above.
+1. **The first call after a quiet spell is slow: 11.5 seconds when timed on 28 Dec** (one
+   measurement, service 1.1.0). The live service scales to zero after 5 idle minutes and has to
+   start again. Use a timeout of at least 60 seconds, as above.
 2. **`/scores` takes at most 1,000 ids.** A larger request gets a 413 error. Split it into chunks,
    or read the scores file.
 3. **Store `model_version` with every score you keep.** It changed from `e7_v1` to `e8_v1` on
@@ -101,12 +103,13 @@ that route needs the database to build the feature pack.
    month, and then draw on the Azure credit that pays for it. Build tables from the scores file;
    use the API for single lookups and the live demo. A local copy (C) has no such limit.
 
-And two for specific agents:
+And two for specific users:
 
-- **Analytics:** never calculate precision@k, AUC or PR-AUC from these scores. They average all 25
+- **Dashboard (W6):** never calculate precision@k, AUC or PR-AUC from these scores. They average all 25
   models, and 20 of them saw each of the 64,000 training customers, so the numbers come out too
   good. The honest figures are the out-of-fold ones in `models/egus/results/metrics.json`.
-- **Compliance:** `/reasons/{customer_id}` returns 501 ("not yet") until Week 12.
+- **Audit log (W9):** `/reasons/{customer_id}` returns 501. The proposal is that the reason each customer was
+  selected comes from the AI pair's W2 explanations; not yet agreed with them (§9).
 
 ## 2. Timeline
 
@@ -119,7 +122,9 @@ And two for specific agents:
 | 22 Dec | Spec corrected to match the running service (PR #17); live service rechecked |
 | 23 Dec | A4 data fix merged behind a setting (PR #20); E8 trained on Kaggle and adopted, a tie with E7 (PR #21) |
 | 23 Dec | Deploy changes for E8 merged (PR #22, `47f0535`); Release `egus-e8-v1` published, with the bundle zip repacked (§7); image `e8_v1` built from `REPO_SHA=47f0535`, tested locally and pushed; Azure switched to `e8_v1`; every verification check passed (§6) |
-| Next | `/reasons` (Week 12) — §9 |
+| 25 Dec | What-if scoring, the feature contract and the uplift contract merged (PR #24) |
+| 25–27 Dec | `/whatif`, `/features`, `/uplift` and the scoring lock merged (PR #25, #26); `customer_tier.csv` added to Release `egus-e8-v1` |
+| 27 Dec | Image `e8_v1-limbs1` built from `REPO_SHA=a1426dd`, checked locally (21 of 21) and pushed; Azure switched; live check 21 of 21 (§6) |
 
 ## 3. Decisions
 
@@ -147,9 +152,11 @@ Each decision records what else was considered and the evidence it rests on.
    runs. Versions are pinned
    because each fold's preprocessor is a pickled scikit-learn object, and unpickling across versions
    can change a score without raising an error.
-6. **Score customers with no history; answer "not yet" for reasons.** The 6,455 customers (8%) with
+6. **Score customers with no history; answer 501 for reasons.** The 6,455 customers (8%) with
    no sessions or orders get a score from the model's learned start token rather than a 404.
-   `/reasons` returns 501 until Week 12, because the endpoint is planned, not missing.
+   `/reasons` returns 501. It was planned for this service; since the AI pair builds the W2 explanations,
+   the proposal is that reasons come from them instead (§9). The 501 message in 1.1.0 already says
+   so, ahead of that agreement.
 
 ### Hosting
 
@@ -171,7 +178,8 @@ Each decision records what else was considered and the evidence it rests on.
 10. **1 vCPU / 2 GiB, with batches capped at 1,000.** Measured memory: about 942 MB idle, peak
     1,424 MB on a 1,000-id batch, peak 2,472 MB on a 5,000-id batch — past 2 GiB. So `MAX_BATCH=1000`
     is set in Azure and as the image default. A 2 vCPU / 4 GiB container would halve the free hours
-    to about 25; bulk work should read the scores file instead.
+    to about 25; bulk work should read the scores file instead. (The cap covers one request at a time
+    only; decision 19 adds the rest.)
 11. **Scale between 0 and 1 replicas, with a budget alert.** At zero replicas idle time costs
     nothing; the cap of 1 stops a traffic spike from burning the grant (the portal default is 10). A
     US$5 monthly budget alerts at 80% and 100%. If the credit ever runs out, Azure for Students
@@ -229,6 +237,12 @@ about 1,000 MB there, against about 942 MB in the container; the limit is 2,048 
     would have left about 150 MB. The batch size does not change the scores: over all 80,000
     customers the largest difference from `outputs/scores_e8_v1.csv` is 2.1e-7 (mean 2.0e-9) with
     identical ranks, and own-fold parity is unchanged at 1.74e-4.
+
+    One sighting on Azure, not proof: on 27 Dec, two 1,000-customer requests to the old `e8_v1` were
+    followed by an uptime of 14.4 s where 20.4 s had been read before them, and `/health` stalled for
+    10.3 s. A container killed for memory would look like that, but Azure was switching revisions in
+    the same two minutes and Express keeps no logs, so the cause cannot be settled. The same check on
+    1.1.0 showed no restart.
 20. **Wait at most 30 seconds, and never in a worker thread.** A request that has waited 30 s gets a
     503 that says the service is busy and to retry. A full batch of long histories took 14 s, so
     the fourth in a row gets the 503. The wait is on the event loop because there are only 40 worker
@@ -270,6 +284,12 @@ Since 23 Dec the container runs `egysl/shopsphere-predict:e8_v1`, digest
 `REPO_SHA=47f0535` and switched to by the steps in §5. Every other setting in the table is
 unchanged; the image itself now sets `MAX_BATCH=1000` as well.
 
+Since 27 Dec it runs `egysl/shopsphere-predict:e8_v1-limbs1`, digest
+`sha256:cad72227f0037cae3f7710b05267be527b8cd8d2ab03159c2eb12b09f854216e`, built from
+`REPO_SHA=a1426dd`, with every other setting unchanged. **Rollback:** Containers → Edit and deploy →
+change the tag back to `e8_v1` → save. `/health` then shows no `service_version`, and `/whatif`,
+`/features` and `/uplift` return 404, so tell the AI pair. `check_service.py` fails on `e8_v1` by design.
+
 ## 5. Redeploying a new model version
 
 1. Follow [`README.md` → After a retrain](README.md#after-a-retrain), steps 1–4: publish the new
@@ -280,10 +300,10 @@ unchanged; the image itself now sets `MAX_BATCH=1000` as well.
 3. Azure portal → Container Apps → `shopsphere-predict` → **Containers** → edit the container: change
    the image tag and, unless the Dockerfile sets it, `MODEL_VERSION`. Saving creates a new revision.
    Some Express settings are in the separate interface at containerapps.azure.com.
-4. Run the checklist in §6 against the live URL. The expected scores and ranks change with the
+4. Run the checklist in §6 against the live URL, with `check_service.py`. The expected scores and ranks change with the
    model, so take them from the new scores file.
-5. Record the version, digest and results in `README.md` and in §2 here, then tell the three agent
-   owners the version changed. Every response carries `model_version`, so cached scores can be
+5. Record the version, digest and results in `README.md` and in §2 here, then tell the AI pair
+   the version changed. Every response carries `model_version`, so cached scores can be
    spotted.
 6. Re-measure memory on a 1,000-id batch if the feature pack grew. The limit is 2 GiB.
 
@@ -301,8 +321,15 @@ demo uses two of the roughly 50 free hours.
 ## 6. Verification checklist
 
 Run after every deploy. Expected values are for `e8_v1`, from `outputs/scores_e8_v1.csv` and
-`outputs/contact_list_e8_v1_k6709_age.csv`. Run from a browser on the live URL (the `/docs` page's
-console is enough: `fetch` on the same origin).
+`outputs/contact_list_e8_v1_k6709_age.csv`. From the repo root:
+
+```
+python deploy/check_service.py https://shopsphere-predict.blackground-5715efed.malaysiawest.azurecontainerapps.io
+```
+
+It runs both tables below, prints PASS or FAIL for each check and ends with exit code 1 if any fails.
+The same command with `http://127.0.0.1:7860` checks an image locally before it is pushed. The 23 Dec
+column was done by hand from a browser.
 
 | Check | Expected | 23 Dec result |
 |---|---|---|
@@ -322,16 +349,22 @@ console is enough: `fetch` on the same origin).
 **From service 1.1.0** (image `e8_v1-limbs1`), as well as everything above, except that `/reasons`
 now names the AI pair in its message:
 
-| Check | Expected |
-|---|---|
-| `GET /health` | `service_version` 1.1.0, `model_version` still `e8_v1` |
-| `POST /whatif`, customer 33281, changes `[{}, {"loyalty_score": 0.5}]` | baseline 0.994411, second score 0.993565, `real_scenario` true |
-| `POST /whatif`, customer 16, change `{"age": -5}` | 422, "outside 18 to 78" |
-| `POST /whatif`, customer 900001 / 201 variants | 404 / 413 |
-| `GET /features` | 51 features |
-| `GET /features/33281` / `GET /features/900001` | 51 values, `customer_tier` Platinum, `total_orders` 85 / 404 |
-| `GET /uplift/3098` | Bronze, 7 offers, all `is_dummy` 1, `OFF-V15` not eligible (the pack's tier would allow it) |
-| Two `POST /scores` of 1,000 ids at once, `/health` meanwhile | both 200, `/health` answers at once, uptime still rising afterwards (no restart) |
+| Check | Expected | 27 Dec result, live |
+|---|---|---|
+| `GET /health` | `service_version` 1.1.0, `model_version` still `e8_v1` | 1.1.0, `e8_v1`, 25 models; startup 2.9 s. First call from zero replicas, timed on 28 Dec: 11.5 s |
+| `POST /whatif`, customer 33281, changes `[{}, {"loyalty_score": 0.5}]` | baseline 0.994411, second score 0.993565, `real_scenario` true | 0.994411, 0.993565 |
+| `POST /whatif`, customer 16, change `{"age": -5}` | 422, "outside 18 to 78" | 422, "outside 18 to 78" |
+| `POST /whatif`, customer 900001 / 201 variants | 404 / 413 | 404 / 413 |
+| `GET /features` | 51 features | 51 |
+| `GET /features/33281` / `GET /features/900001` | 51 values, `customer_tier` Platinum, `total_orders` 85 / 404 | 51 values, 85 / 404 |
+| `GET /uplift/3098` | Bronze, 7 offers, all `is_dummy` 1, `OFF-V15` not eligible (the pack's tier would allow it) | Bronze, 7 offers, all dummies, `OFF-V15` not eligible |
+| Two `POST /scores` of 1,000 ids at once, `/health` meanwhile | both 200, `/health` answers at once, uptime still rising afterwards (no restart) | both 200 in 8.6 s; slowest `/health` 0.16 s; uptime 207.3 → 216.0 s |
+
+The first table's checks passed again on 27 Dec, 21 of 21 in all: `/score/33281` 0.99441, rank 1;
+`/score/16` 0.038468, rank 47252; contact list identical to the file, 497 customers swapped; 1,000
+customers in 7.7 s, **max difference 5.6e-7**. That is slightly above the 5.0e-7 of 23 Dec because
+batches of 256 move a score by up to 2.1e-7 before the API rounds it (decision 19). The local run
+before the push also passed 21 of 21, in a container limited to 2 GiB.
 
 Three notes on the evidence:
 
@@ -375,11 +408,15 @@ The same checks passed for `e7_v1` on 5 Dec: startup 0.8 s; `/score/33281` 0.995
   scores file, ranks and contact lists go wrong while live scores stay right. A test catches it, but
   only if it is run. Better: compute the table on first boot and cache it.
 - **No log history.** If the service failed overnight there would be no record of why.
-- **No authentication or rate limiting.** Acceptable for a public demo with pseudonymous ids; not
+- **No authentication or rate limiting.** One caller sending large requests back to back keeps the
+  scoring lock busy, and everyone else gets 503s. Acceptable for a public demo with pseudonymous ids; not
   for real customer data.
-- **One replica and a cold start.** About 6 s for the first request after idle, and no second
-  replica if the first fails.
-- **Manual deploys.** The checklist only protects a deploy if someone runs it.
+- **One replica and a cold start.** The first request after idle took 11.5 s on 1.1.0, against 6.3 s on
+  `e8_v1`: one measurement of each, 1.1.0 timed on `/docs` in a browser on 28 Dec and `e8_v1` on
+  `/health` on 23 Dec. `/health` then reported 2.9 s of startup (0.9 s on `e8_v1`), so part of the
+  increase is the service's own. There is no second replica if the first fails. For a demo, set min
+  replicas to 1 (§5).
+- **Manual deploys.** `check_service.py` only protects a deploy if someone runs it.
 - **The feature pack only works for a frozen snapshot.** New customers or new events would need the
   inputs computed at request time.
 - **The registry token can expire.** If it does, the next image pull fails. Check its expiry on Docker
@@ -390,8 +427,12 @@ The same checks passed for `e7_v1` on 5 Dec: startup 0.8 s; `/score/33281` 0.995
 
 ## 9. Still open
 
-- `/reasons` (Week 12), needed by the Compliance agent's audit log.
-- Confirm the three agents read `outputs/scores_e8_v1.csv` and store `model_version` `e8_v1`
+- The feature roles (which features staff can change) are provisional until agreed with the AI pair.
+- The W3 uplift model: until it exists `/uplift` serves random numbers, marked as a dummy.
+- **`/reasons` is a proposal, not a decision:** that the AI pair's explanations supply the reasons and
+  this service does not. To be settled with them; changing or removing the path is a team decision
+  (spec §7), and if they disagree the 501 message needs a new image.
+- Confirm the agents read `outputs/scores_e8_v1.csv` and store `model_version` `e8_v1`
   (§5 step 5).
 
 Done on 23 Dec: the E8 redeploy (A4 fix, retrain, `e8_v1` live), and the Hugging Face leftovers in

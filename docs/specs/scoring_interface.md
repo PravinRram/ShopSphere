@@ -1,11 +1,11 @@
 # Scoring interface — contract for the agents
 
 Owner: Egus (team base model). Status: **draft for team agreement**, written Week 6; updated
-23 Dec 2026 (Week 10) for E8.
+23 Dec 2026 (Week 10) for E8 and 28 Dec for service 1.1.0, live since 27 Dec.
 Model: E8, GRU with attention pooling + MLP, 25 models (5 folds × 5 seeds), bundle `e8_v1`. E8 is
 E7 retrained on corrected session durations (audit A4); E7 (`e7_v1`) was served until 23 Dec.
 
-This is the one way the agents get purchase scores. Agreeing it now means the three agents can be
+This is the one way the agents get purchase scores. Agreeing it now means the agents can be
 built against a stable shape while the model underneath keeps changing — it has changed once
 (E7 → E8) and may change again before the Week 13 freeze.
 
@@ -78,8 +78,11 @@ Expect a low score, not a 404.
               {"customer_id": 1, "score": 0.000004, "rank": 77596} ],
   "not_found": [999999] }
 ```
-Batch size is capped at 1,000; over that returns 413. The cap is what keeps the 2 GiB container
-safe (peak memory 1,424 MB at 1,000 ids, 2,472 MB at 5,000). Split bigger jobs, or read the file.
+Batch size is capped at 1,000; over that returns 413. The cap alone does not keep the 2 GiB
+container safe: two such requests at once used to need 2,342 MB. From 1.1.0 the service also scores
+one request at a time, in batches of 256 customers, and the highest peak measured is 1,227 MB
+(`deploy/DEPLOYMENT.md` decision 19). Split bigger jobs and send them one after another, or read
+the file.
 Unknown ids come back in `not_found` rather than failing the whole request.
 
 ### `GET /contact-list`
@@ -96,8 +99,9 @@ Unknown ids come back in `not_found` rather than failing the whole request.
 ```
 
 ### `POST /whatif`, `GET /features`, `GET /features/{customer_id}`, `GET /uplift/{customer_id}`
-**From `service_version` 1.1.0.** Check `/health`: if it shows no `service_version`, the live service is
-older and these return 404; use the Python versions in §9 and §10 meanwhile.
+**From `service_version` 1.1.0, live since 27 Dec 2026.** If `/health` shows no `service_version`, the
+service has been rolled back to `e8_v1` and these return 404; use the Python versions in §9 and §10
+meanwhile.
 
 `POST /whatif` scores one customer with some profile values changed: at most **200 variants** per
 request (the Python function takes 1,000; run SHAP there, not here). Same rules and same result as §9.
@@ -137,10 +141,11 @@ send it again. The other endpoints never wait. So do not send scoring requests i
 is not faster.
 
 ### `GET /reasons/{customer_id}`
-Returns **501**. Agreed 24 Dec 2026: the W2 explanations are made by the AI pair (SHAP, DiCE and the LLM
-text), using `/whatif` or §9, and are not served here. The selection reason that
-`retention_offer_policy.md` §7 requires for the audit log comes from their component too. Whether to
-remove the path is a team decision (§7).
+Returns **501**. **Proposed, not yet agreed with the AI pair:** they build the W2 explanations (SHAP, DiCE
+and the LLM text) using `/whatif` or §9, so the reasons would come from their component and this
+endpoint would not serve them. That includes the selection reason `retention_offer_policy.md` §7
+requires for the audit log. Until it is agreed the path stays and returns 501; removing it is a team
+decision (§7).
 
 ---
 
@@ -157,7 +162,7 @@ Two things to understand before using it:
 - **It is applied when the list is picked, not inside the model.** Scores stay honest calibrated
   probabilities in every group. Nothing about `/score` changes when you use `fair`.
 - **`alpha` is a business dial, not a tuning knob.** 0 keeps the plain ranking, 1 equalises
-  expected recall. The Targeting agent should expose the choice rather than hard-code 1.0.
+  expected recall. The re-engagement list (W3) should expose the choice rather than hard-code 1.0.
 
 By loyalty tier the disparity is much larger — Bronze customers are 24% of October buyers and 3%
 of a plain top-6,709 list — but it comes from base rates (Bronze buys at 5.4%, Platinum at 52.7%),
@@ -178,8 +183,8 @@ k comes from the weekly retention budget and the offer mix, not from the model. 
 | OFF-V10 | $0.76 | 38,941 | — |
 
 6,709 is the working default. **The team has not fixed the headline k**; until it does, the
-Targeting agent should take k as a parameter rather than baking one in. At the cheapest offer the
-budget stops binding at all and the real limits become the 2-messages-per-week cap and the 30-day
+re-engagement list (W3) should take k as a parameter rather than baking one in. At the cheapest
+offer the budget stops binding at all and the real limits become the 2-messages-per-week cap and the 30-day
 contact rule (`retention_offer_policy.md` §6).
 
 ---
@@ -203,26 +208,34 @@ an evaluation result.
 
 ---
 
-## 6. What each agent needs
+## 6. Who builds what, and what they need from here
 
-Roles below; owners to be confirmed by the team.
+| Pair | Who | Builds |
+|---|---|---|
+| Deep learning | Egus | W1 purchase model (E8, this service); W3 uplift model (not built yet, §10) |
+| Deep learning | Mahdiya | W4 ticket text classifier; W6 forecaster and anomaly detection. Her models have their own interface |
+| AI | Pravin and Xin Ying | W2 SHAP, DiCE and LLM explanations; W3 budget optimiser and the agent that picks offer and channel; W4 policy rules, RAG and adversarial tests; W6 weekly summary and dashboard; W9 approval agent and audit log |
 
-**Targeting (W2, W3)** — `/contact-list` with `k`, `fair` and `alpha` exposed to the user, plus
-`/score` for single lookups. W3's expected-value calculation may treat `score` as a probability:
+**Explanations (W2)** — `/whatif`, `/features` and `/features/{customer_id}` for single what-ifs and the
+demo; the Python function in §9 for SHAP and DiCE, which need far more rows. The explanations
+themselves are the AI pair's to build. Whether `/reasons` serves them is still a proposal (§2).
+
+**Re-engagement list (W3)** — `/uplift/{customer_id}` or the table in §10 (a dummy today);
+`/contact-list` with `k`, `fair` and `alpha` exposed to the user; and `/score` for single lookups. W3's expected-value calculation may treat `score` as a probability:
 it is calibrated (5-fold ECE 0.0033). Out of fold, with the 5 seeds averaged as the deployed model
 does, the top decile predicts 0.616 against an actual 0.616, and a plain top-6,709 list predicts
 0.607 against an actual 0.608, so an expected-buyer count from these scores is close to unbiased.
 (Earlier versions of this spec said the top decile ran 1–2 points high, 0.64 against 0.61; that was
-one E7 seed on its own. E7 with 5 seeds was 0.624 against 0.618.) W2's explanations
-need `/reasons`, which is Week 12 — until then, build the surface and leave the content empty.
+one E7 seed on its own. E7 with 5 seeds was 0.624 against 0.618.)
 
-**Compliance (W4, W9)** — the scores file plus `/reasons` later. Compliance checks run on the
+**Policy checks and audit (W4, W9)** — the scores file. Policy checks run on the
 database (consent flags, open tickets, the 30-day contact rule), not on this service; what you
-need from here is the score, the rank and the `model_version` to write into the audit log. At the
+need from here is the score, the rank and the `model_version` to write into the audit log. The reason
+each customer was selected would come from the W2 explanations (proposed, §2: `/reasons`). At the
 cutoff there are 1,634 `do_not_contact`, 25,586 email opt-outs, 52,383 SMS opt-outs, 42 open
 High-priority tickets and 2,910 customers contacted in September.
 
-**Analytics (W6)** — the scores file. For anything aggregate, read the file rather than looping
+**Dashboard (W6)** — the scores file. For anything aggregate, read the file rather than looping
 over `/score`; the service is not built for 80,000 single calls. Breakdowns by age band and region
 tier (actual rate, mean prediction, recall with and without the age-fair list) already exist in
 `models/egus/results/bias_e8.csv` (`bias_e7.csv` for E7). §5 applies with particular force here.
@@ -243,13 +256,13 @@ endpoint paths, and the meaning of `score`.
 
 ## 8. Open questions for the team
 
-1. Owners for the three agents.
+1. ~~Owners for the agents.~~ Settled (§6).
 2. The headline k (§4).
 3. Should `/contact-list` apply compliance filters, or return the ranked list and leave filtering
-   to the Compliance agent? Proposed: **leave it out** — this service's job is scores, and mixing
+   to the policy checks (W4)? Proposed: **leave it out** — this service's job is scores, and mixing
    consent rules into it makes both harder to test.
 4. ~~Batch cap on `/scores`.~~ Settled at **1,000** (5 Dec), set by the memory of the Azure
-   container. See §2.
+   container; one request at a time since 1.1.0. See §2.
 
 ---
 

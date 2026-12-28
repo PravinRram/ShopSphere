@@ -2,7 +2,7 @@
 
 Serves the team base model — **E8**, a GRU with attention pooling over each customer's events plus
 an MLP over customer facts, 25 checkpoints (5 folds × 5 seeds) — as the single source of purchase
-scores for the three agents and the dashboard. E8 is E7 retrained on corrected session durations
+scores for the agents and the dashboard. E8 is E7 retrained on corrected session durations
 (audit A4); it replaced E7 on 23 Dec 2026 (`models/egus/README.md` §4a). The contract is
 [`docs/specs/scoring_interface.md`](../docs/specs/scoring_interface.md); this is its
 implementation.
@@ -18,22 +18,25 @@ for every redeploy: [`DEPLOYMENT.md`](DEPLOYMENT.md).
 | | |
 |---|---|
 | Host | Azure Container Apps, express environment, region Malaysia West (Azure for Students) |
-| Image | `docker.io/egysl/shopsphere-predict:e8_v1` (public) |
-| Image digest | `sha256:6869547eb17ea3eb2c33a4a55d297a854c78278d9bb2157e21b2df5ef25e3579` |
-| Scoring code | `REPO_SHA=47f0535` |
+| Image | `docker.io/egysl/shopsphere-predict:e8_v1-limbs1` (public), service version 1.1.0, model `e8_v1` |
+| Image digest | `sha256:cad72227f0037cae3f7710b05267be527b8cd8d2ab03159c2eb12b09f854216e` |
+| Scoring code | `REPO_SHA=a1426dd` |
 | Artifacts | Release `egus-e8-v1` |
 | Size | 1 vCPU, 2 GiB, `MAX_BATCH=1000` |
 | Scale | min 0, max 1 replica; scales to zero after 5 idle minutes |
-| Rollback | `egysl/shopsphere-predict:e7_v1`, digest `sha256:e70e7774b17bb673f681d896215f990f758362b7c6918d251244b946ff3b78bf`, `REPO_SHA=12234b2`, Release `egus-e7-v1` — kept on Docker Hub; switching back is a change of image tag in Azure |
+| Rollback | `egysl/shopsphere-predict:e8_v1`, digest `sha256:6869547eb17ea3eb2c33a4a55d297a854c78278d9bb2157e21b2df5ef25e3579`, `REPO_SHA=47f0535`: the same model without `/whatif`, `/features`, `/uplift` and the scoring lock. A change of image tag in Azure |
+| Older | `egysl/shopsphere-predict:e7_v1`, digest `sha256:e70e7774b17bb673f681d896215f990f758362b7c6918d251244b946ff3b78bf`, `REPO_SHA=12234b2`, Release `egus-e7-v1` — kept on Docker Hub |
 
 The digest is what pins the deployment: a tag can be pushed again, a digest cannot change.
 
 ### Why these settings
 
 - **1 vCPU / 2 GiB with `MAX_BATCH=1000`.** Measured memory: about 942 MB idle, peak 1,424 MB on a
-  1,000-id batch, peak 2,472 MB on a 5,000-id batch. 2 GiB is safe only with the 1,000 cap, so the
-  cap is set both in Azure and as the image default. E8 needs the same: peak 1,439 MB on a
-  1,000-id batch against 1,442 MB for E7 measured the same way.
+  1,000-id batch, peak 2,472 MB on a 5,000-id batch, so the 1,000 cap is set both in Azure and as
+  the image default. E8 needs the same: peak 1,439 MB on a 1,000-id batch against 1,442 MB for E7
+  measured the same way. The cap covers one request, not two at once, which peaked at 2,342 MB; since
+  1.1.0 the service scores one request at a time, 256 customers per batch, and peaks at 1,227 MB
+  (`DEPLOYMENT.md` decision 19).
 - **Min 0, max 1 replica.** The Container Apps free grant is 180,000 vCPU-seconds and 360,000
   GiB-seconds a month, about 50 hours at this size. Scaling to zero means idle time costs nothing;
   max 1 caps what a traffic spike could spend. A US$5 budget alert is the backstop.
@@ -49,6 +52,12 @@ The digest is what pins the deployment: a tag can be pushed again, a digest cann
   free grant. It supports everything the service uses (HTTP ingress, private-registry login,
   scale to zero, environment variables) but not Azure Monitor logging, so the environment keeps
   no logs. The live log stream still works.
+
+### Verified 27 Dec 2026 (`e8_v1-limbs1`)
+
+`python deploy/check_service.py` with the live URL: **21 of 21 checks passed**, including two
+1,000-customer requests at once with no restart. Results line by line:
+[`DEPLOYMENT.md` §6](DEPLOYMENT.md#6-verification-checklist).
 
 ### Verified 23 Dec 2026 (`e8_v1`)
 
@@ -128,19 +137,21 @@ time, so there is one source of truth:
 | `SCORES_URL` | `scores_e8_v1.csv` from the same Release |
 | `TIERS_URL` | `customer_tier.csv` from the same Release: official loyalty tiers, for `/uplift`. Needed from service 1.1.0 |
 
-The defaults in the Dockerfile point at `egus-e8-v1`. The `e8_v1` image was built with:
+The defaults in the Dockerfile point at `egus-e8-v1`. The `e8_v1-limbs1` image was built with:
 
 ```
-docker build --build-arg REPO_SHA=47f0535 -t shopsphere-predict:e8_v1 deploy
-docker run --rm -p 7860:7860 shopsphere-predict:e8_v1
-docker tag shopsphere-predict:e8_v1 egysl/shopsphere-predict:e8_v1
-docker push egysl/shopsphere-predict:e8_v1
+docker build --build-arg REPO_SHA=a1426dd -t shopsphere-predict:e8_v1-limbs1 deploy
+docker run -d --name shopsphere-check --memory=2g --memory-swap=2g -p 7860:7860 shopsphere-predict:e8_v1-limbs1
+python deploy/check_service.py http://127.0.0.1:7860 && docker tag shopsphere-predict:e8_v1-limbs1 egysl/shopsphere-predict:e8_v1-limbs1 && docker push egysl/shopsphere-predict:e8_v1-limbs1
 ```
+
+The last line pushes only if every check passes. `REPO_SHA` is the `main` commit the `deploy/` folder
+was at, so the whole image comes from one commit.
 
 In Windows Command Prompt, type the real commit after `REPO_SHA=`; a `<placeholder>` is read as
 redirection and the command fails before Docker runs.
 
-Check `http://localhost:7860/health` before pushing. Azure Container Apps only runs `linux/amd64`
+Azure Container Apps only runs `linux/amd64`
 images; Docker Desktop on an x86 PC builds that by default.
 
 To roll out a new image: Azure portal → the container app → **Containers** → edit, change the image
@@ -158,9 +169,10 @@ The model changed from E7 to E8 on 23 Dec; any later version follows the same st
 3. Regenerate `outputs/scores_<version>.csv`.
 4. Build with the new `REPO_SHA` and the new Release URLs as build args, set `MODEL_VERSION` (in the
    Dockerfile or as an Azure environment variable), tag the image with the new version and push.
-5. Point the Azure container at the new tag, rerun the verification checks, and record the new
+5. Update the expected values in `check_service.py`. Point the Azure container at
+   the new tag, run it against the live URL, and record the new
    digest here.
-6. Tell the three agent owners the version changed.
+6. Tell the AI pair the version changed.
 
 Every response carries `model_version` so a bump is visible to anything that cached a score.
 
@@ -175,6 +187,7 @@ Every response carries `model_version` so a bump is visible to anything that cac
   10 numbers per event where E7 read 9; a pack built with the other setting would otherwise start
   and then fail every request, so the service stops at startup instead, with the reason.
 
+`deploy/check_service.py` checks a running service, local or live, against the §6 checklist.
 `deploy/test_service.py` holds 44 tests, including both parity checks, the pack/bundle check and the
 scoring lock. The commands and settings to run all of them:
 [`models/egus/README.md` §3b](../models/egus/README.md#3b-running-every-test).
@@ -182,7 +195,7 @@ scoring lock. The commands and settings to run all of them:
 ## Known limits
 
 - **Cold start.** After 5 idle minutes the service scales to zero, and the next request starts a
-  container first. Before a demo, set min replicas to 1 for the session and back to 0 afterwards —
+  container first: 11.5 s on 1.1.0 (one measurement, 28 Dec) against 6.3 s on `e8_v1`. Before a demo, set min replicas to 1 for the session and back to 0 afterwards —
   a 2-hour demo uses 2 of the ~50 free hours.
 - **No stored logs.** Express doesn't support Azure Monitor logging, so only the live log stream is
   available; there is no history to look back on after a failure. Log Analytics can be enabled on
@@ -194,7 +207,8 @@ scoring lock. The commands and settings to run all of them:
   under scikit-learn 1.6.1 on Kaggle and the image pins 1.9.1. Checked: rescoring all 80,000
   customers under 1.9.1 moved no score by more than 3e-8 and left the rank order identical
   (`DEPLOYMENT.md` §7).
-- **`/reasons` returns 501.** W2 explanations are made by the AI pair, not by this service.
+- **`/reasons` returns 501.** Whether the AI pair's W2 explanations replace it is still a proposal
+  (`DEPLOYMENT.md` §9).
 - **`/uplift` returns random numbers**, marked as a dummy, until the W3 model exists.
 - **Do not compute precision@k from the score table.** Scores for the 64,000 training customers are
   optimistically biased — 20 of the 25 models saw each of them. Only the 16,000 test customers are
